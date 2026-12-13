@@ -383,6 +383,8 @@ else {
     });
     knock.on('devices', (d) => send('knock:devices', d));
 
+    // In development the bundle is Electron's own, so set Knock's Dock icon explicitly (packaged builds have it).
+    if (DEV && isMac) app.dock?.setIcon(join(HERE, '../../build/icon.png'));
     menu();
     ipc();
     createWindow();
