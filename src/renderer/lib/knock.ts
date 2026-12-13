@@ -42,7 +42,7 @@ export function lookOf(d: DeviceView, s: DeviceState | undefined): Look {
   const a = s?.activity;
   if (a?.busy) return { key: 'busy', label: a.message };
   if (a && a.phase === 'error') return { key: 'error', label: a.message };
-  if (a && a.phase === 'connected') return { key: 'online', label: a.message };
+  if (s?.session) return { key: 'online', label: 'Connected · remote desktop open' };
   if (!d.host) return { key: 'unknown', label: 'No address set' };
   if (s?.presence === 'online') return { key: 'online', label: 'Online' };
   if (s?.presence === 'offline') return { key: 'offline', label: 'Offline' };

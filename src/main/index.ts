@@ -161,7 +161,9 @@ function trayMenu(states: StateMap) {
         return {
           label: `${DOT[s?.presence ?? 'unknown']}  ${d.name} — ${label}`,
           submenu: [
-            { label: 'Connect', enabled: !busy, click: () => act(() => knock.connect(d.id)) },
+            s?.session
+              ? { label: 'Disconnect', click: () => act(() => knock.disconnect(d.id)) }
+              : { label: 'Connect', enabled: !busy, click: () => act(() => knock.connect(d.id)) },
             { label: 'Wake', enabled: !busy && !online, click: () => act(() => knock.wake(d.id)) },
             { type: 'separator' },
             { label: 'Restart…', enabled: !busy && online && !!d.sshUser, click: () => confirmPower(d.id, d.name, 'restart') },
@@ -211,7 +213,7 @@ function updateTray(states: StateMap) {
   }
   const signature = JSON.stringify([
     knock.devices().map((d) => [d.id, d.name, d.sshUser]),
-    Object.entries(states).map(([id, s]) => [id, s.presence, s.activity?.message]),
+    Object.entries(states).map(([id, s]) => [id, s.presence, s.activity?.message, s.session]),
   ]);
   if (signature === traySignature) return;
   traySignature = signature;
@@ -316,6 +318,7 @@ function ipc() {
   handle('wake', (id: string) => knock.wake(id));
   handle('wakeMac', (mac: string) => knock.wakeMac(mac));
   handle('connect', (id: string) => knock.connect(id));
+  handle('disconnect', (id: string) => knock.disconnect(id));
   handle('power', (id: string, action: unknown) => {
     if (action !== 'shutdown' && action !== 'restart') throw new UserError('Unknown power action.');
     return knock.power(id, action);

@@ -37,6 +37,8 @@ export type DeviceState = {
   ssh: boolean;
   checkedAt: number | null;
   activity: Activity | null;
+  /** A remote desktop window Knock opened to this device is still open. */
+  session: boolean;
 };
 
 export type StateMap = Record<string, DeviceState>;
@@ -78,6 +80,7 @@ export type KnockApi = {
   wake(id: string): Promise<WakeResult>;
   wakeMac(mac: string): Promise<WakeResult>;
   connect(id: string): Promise<void>;
+  disconnect(id: string): Promise<void>;
   power(id: string, action: 'shutdown' | 'restart'): Promise<void>;
   refresh(): Promise<void>;
   states(): Promise<StateMap>;

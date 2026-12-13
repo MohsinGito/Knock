@@ -1,10 +1,10 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parseArp } from '../src/main/core/discover';
 import { pingArgs } from '../src/main/core/probe';
-import { rdpArgs, rdpError } from '../src/main/core/rdp';
+import { closeSession, hasSession, launchFreerdp, rdpArgs, rdpError } from '../src/main/core/rdp';
 import { createKey, explain, fingerprint, publicKeyOf } from '../src/main/core/ssh';
 import { Store } from '../src/main/core/store';
 import { normalizeHost, normalizeMac, normalizeName, normalizeUser } from '../src/main/core/validate';
@@ -87,6 +87,22 @@ describe('remote desktop', () => {
     expect(a).toContain('/size:1536x864');
     expect(a).toContain('/dynamic-resolution');
     expect(a.some((x) => x.startsWith('/scale-desktop'))).toBe(false);
+  });
+  it.skipIf(process.platform === 'win32')('tracks an open session until Disconnect closes it', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'knock-'));
+    const fake = join(dir, 'fake-freerdp');
+    writeFileSync(fake, `#!/bin/sh\ncat > '${fake}.args'\nexec sleep 30\n`);
+    chmodSync(fake, 0o755);
+    const s = launchFreerdp({ id: 'pc', binary: fake, args: ['/v:h', '/p:secret'], logPath: join(dir, 'log') });
+    await new Promise((r) => setTimeout(r, 800));
+    expect(hasSession('pc')).toBe(true);
+    expect(readFileSync(`${fake}.args`, 'utf8')).toBe('/v:h\n/p:secret\n'); // arguments arrive on stdin
+    expect(closeSession('pc')).toBe(true);
+    const exit = await s.exited;
+    expect(exit.closed).toBe(true);
+    expect(hasSession('pc')).toBe(false);
+    expect(closeSession('pc')).toBe(false);
+    rmSync(dir, { recursive: true, force: true });
   });
   it('explains FreeRDP failures', () => {
     expect(rdpError('[ERROR] ERRCONNECT_LOGON_FAILURE [0x00020014]')).toMatch(/username or password/);

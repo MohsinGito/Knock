@@ -1,6 +1,6 @@
 // Remote desktop through FreeRDP. The password goes in on stdin, so it never shows in the process list.
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
-import { accessSync, constants, createWriteStream, existsSync, readFileSync } from 'node:fs';
+import { accessSync, closeSync, constants, existsSync, openSync, readFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 
 const NAMES: Record<string, string[]> = {
@@ -49,23 +49,39 @@ export function rdpArgs(o: { host: string; user: string; password: string; title
 
 const sessions = new Map<string, ChildProcess>();
 
-export type Launch = { pid: number; exited: Promise<{ code: number | null; log: string }> };
+/** `closed`: Knock ended it (Disconnect, or a new window replaced it), so a non-zero exit isn't an error. */
+export type Exit = { code: number | null; log: string; closed: boolean };
+export type Launch = { pid: number; exited: Promise<Exit> };
+
+export const hasSession = (id: string) => sessions.has(id);
+
+/** Closes the device's remote desktop window. Returns false if none was open. */
+export function closeSession(id: string): boolean {
+  const child = sessions.get(id);
+  if (!child) return false;
+  closing.add(child);
+  child.kill();
+  return true;
+}
+
+const closing = new WeakSet<ChildProcess>();
 
 /** Starts FreeRDP for a device, replacing that device's previous window. */
 export function launchFreerdp(o: { id: string; binary: string; args: string[]; logPath: string }): Launch {
-  sessions.get(o.id)?.kill();
-  const log = createWriteStream(o.logPath, { flags: 'w' });
-  const child = spawn(o.binary, ['/args-from:stdin'], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: false });
-  child.stdout?.pipe(log);
-  child.stderr?.pipe(log);
+  closeSession(o.id);
+  // FreeRDP writes its log straight to the file (not through Knock), so the session outlives Knock quitting.
+  const log = openSync(o.logPath, 'w');
+  const child = spawn(o.binary, ['/args-from:stdin'], { stdio: ['pipe', log, log], windowsHide: false });
+  closeSync(log);
   child.stdin?.end(`${o.args.join('\n')}\n`);
   sessions.set(o.id, child);
-  const exited = new Promise<{ code: number | null; log: string }>((ok) => {
-    child.on('error', (e) => ok({ code: -1, log: e.message }));
-    child.on('exit', (code) => {
+  const exited = new Promise<Exit>((ok) => {
+    const done = (code: number | null, log: string) => {
       if (sessions.get(o.id) === child) sessions.delete(o.id);
-      setTimeout(() => ok({ code, log: existsSync(o.logPath) ? readFileSync(o.logPath, 'utf8') : '' }), 200);
-    });
+      ok({ code, log, closed: closing.has(child) });
+    };
+    child.on('error', (e) => done(-1, e.message));
+    child.on('exit', (code) => setTimeout(() => done(code, existsSync(o.logPath) ? readFileSync(o.logPath, 'utf8') : ''), 200));
   });
   return { pid: child.pid ?? -1, exited };
 }

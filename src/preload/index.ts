@@ -26,6 +26,7 @@ const api: KnockApi = {
   wake: (id) => call('wake', id),
   wakeMac: (mac) => call('wakeMac', mac),
   connect: (id) => call('connect', id),
+  disconnect: (id) => call('disconnect', id),
   power: (id, action) => call('power', id, action),
   refresh: () => call('refresh'),
   states: () => call('states'),

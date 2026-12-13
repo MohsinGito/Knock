@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { Activity, ActivityKind, Device, DeviceInput, DeviceState, DeviceView, StateMap } from '@shared/types';
 import { discover } from './discover';
 import { checkPort, probe, RDP_PORT } from './probe';
-import { findFreerdp, launchFreerdp, launchMstsc, rdpArgs, rdpError, type Screen } from './rdp';
+import { closeSession, findFreerdp, hasSession, launchFreerdp, launchMstsc, rdpArgs, rdpError, type Screen } from './rdp';
 import { HostKeyMismatch, type PowerAction, power } from './ssh';
 import type { Store } from './store';
 import { normalizeHost, normalizeMac, normalizeName, normalizeUser, UserError } from './validate';
@@ -50,7 +50,7 @@ export class Knock extends EventEmitter {
 
   private stateOf(id: string): DeviceState {
     let s = this.state.get(id);
-    if (!s) this.state.set(id, (s = { presence: 'unknown', rdp: false, ssh: false, checkedAt: null, activity: null }));
+    if (!s) this.state.set(id, (s = { presence: 'unknown', rdp: false, ssh: false, checkedAt: null, activity: null, session: false }));
     return s;
   }
 
@@ -287,14 +287,25 @@ export class Knock extends EventEmitter {
     // Most failures (missing library, refused) end the process at once; a wrong password can take a few seconds more.
     const launched = Date.now();
     const early = await Promise.race([session.exited, sleep(3000).then(() => null)]);
-    if (early && early.code !== 0) throw new Error(rdpError(early.log));
+    if (early && early.code !== 0 && !early.closed) throw new Error(rdpError(early.log));
     void session.exited.then((r) => {
-      if (r.code !== 0 && Date.now() - launched < 30_000) this.setActivity(d.id, 'connect', 'error', rdpError(r.log), false);
+      const s = this.stateOf(d.id);
+      s.session = hasSession(d.id); // another window may have replaced this one
+      if (r.code !== 0 && !r.closed && Date.now() - launched < 30_000) this.setActivity(d.id, 'connect', 'error', rdpError(r.log), false);
+      else this.emitState();
     });
-    this.setActivity(d.id, 'connect', 'connected', 'Remote desktop opened', false);
-    setTimeout(() => {
-      if (this.stateOf(d.id).activity?.phase === 'connected') this.clearActivity(d.id);
-    }, 8000);
+    if (early) return this.clearActivity(d.id); // closed again at once without an error
+    this.stateOf(d.id).session = true;
+    this.clearActivity(d.id);
+    this.host.notify(d.name, `Connected to ${d.name}.`);
+  }
+
+  /** Closes the remote desktop window Knock opened to this device. */
+  disconnect(id: string) {
+    if (!closeSession(id)) {
+      this.stateOf(id).session = false;
+      this.emitState();
+    }
   }
 
   discover() {

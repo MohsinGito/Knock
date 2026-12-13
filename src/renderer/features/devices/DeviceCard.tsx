@@ -1,5 +1,5 @@
 import type { DeviceView } from '@shared/types';
-import { Copy, MonitorPlay, MoreHorizontal, Pencil, Power, RotateCcw, Trash2, Zap } from 'lucide-react';
+import { Copy, MonitorPlay, MoreHorizontal, Pencil, Power, RotateCcw, Trash2, Unplug, Zap } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
@@ -109,12 +109,21 @@ export function DeviceCard({ device: d }: { device: DeviceView }) {
             Wake
           </Button>
         )}
-        <Tooltip content={canConnect ? 'Wake if needed, then open remote desktop' : 'Set up remote desktop first'}>
-          <Button variant="primary" className="min-w-[104px]" loading={busy || pending === 'connect'} onClick={connect}>
-            {busy || pending === 'connect' ? null : <MonitorPlay />}
-            {busy ? 'Working…' : 'Connect'}
-          </Button>
-        </Tooltip>
+        {state?.session ? (
+          <Tooltip content="Close the remote desktop window">
+            <Button className="min-w-[116px]" loading={pending === 'disconnect'} onClick={() => run('disconnect', () => knock.disconnect(d.id))}>
+              {pending === 'disconnect' ? null : <Unplug />}
+              Disconnect
+            </Button>
+          </Tooltip>
+        ) : (
+          <Tooltip content={canConnect ? 'Wake if needed, then open remote desktop' : 'Set up remote desktop first'}>
+            <Button variant="primary" className="min-w-[116px]" loading={busy || pending === 'connect'} onClick={connect}>
+              {busy || pending === 'connect' ? null : <MonitorPlay />}
+              {busy ? 'Working…' : 'Connect'}
+            </Button>
+          </Tooltip>
+        )}
         <Menu>
           <MenuTrigger asChild>
             <Button variant="ghost" size="icon" aria-label={`More for ${d.name}`}>
