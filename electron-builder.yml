@@ -1,0 +1,44 @@
+# Desktop packages: `npm run dist` (current OS) or dist:mac / dist:win / dist:linux.
+appId: app.knock.desktop
+productName: Knock
+copyright: Copyright © 2026 Mohsin Iqbal
+directories:
+  output: release
+  buildResources: build
+files:
+  - out/**
+  - package.json
+  - "!**/*.map"
+extraResources:
+  - { from: resources, to: resources }
+# ssh2's optional native helpers are skipped; it runs on pure JS.
+npmRebuild: false
+mac:
+  category: public.app-category.utilities
+  target: [dmg, zip]
+  hardenedRuntime: true
+  icon: build/icon.png
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  extendInfo:
+    NSLocalNetworkUsageDescription: Knock wakes, checks and connects to computers on your network.
+    LSUIElement: false
+dmg:
+  title: Knock
+win:
+  target: [nsis]
+  icon: build/icon.png
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+linux:
+  target: [AppImage, deb]
+  category: Network
+  icon: build/icon.png
+  maintainer: Mohsin Iqbal
+# Auto-update reads GitHub Releases.
+publish:
+  provider: github
+  owner: MohsinGito
+  repo: Knock

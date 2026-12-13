@@ -1,0 +1,210 @@
+<p align="center">
+  <img src="docs/images/banner.png" alt="" width="100%" />
+</p>
+
+<p align="center">
+  <img src="docs/images/icon.png" alt="Knock" width="96" />
+</p>
+
+<h1 align="center">Knock</h1>
+
+<p align="center">
+  <b>Wake, check, power and remote into the computers on your network. One click.</b>
+</p>
+
+<p align="center">
+  <a href="https://github.com/MohsinGito/Knock/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/MohsinGito/Knock?style=flat-square&color=4c9dff" /></a>
+  <a href="https://github.com/MohsinGito/Knock/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/MohsinGito/Knock/ci.yml?branch=main&style=flat-square&label=CI" /></a>
+  <img alt="Platforms" src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-8d94a3?style=flat-square" />
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/MohsinGito/Knock?style=flat-square&color=a78bfa" /></a>
+</p>
+
+---
+
+Your desktop sleeps in another room. Knock wakes it with Wake-on-LAN, shows you the moment it's up, and drops you
+straight into its desktop over RDP, sharp at your display's native resolution. When you're done, shut it down or
+restart it from the same window, or from the menu bar without opening the app at all.
+
+<p align="center">
+  <img src="docs/images/screen-main.png" alt="Knock showing three computers, one online" width="860" />
+</p>
+
+## Features
+
+- **Connect in one click.** Knock checks whether the computer is up, wakes it if it isn't, waits for it to boot, and opens
+  remote desktop. You see each step on the card: *Waking up… → Waiting for it to boot… → Opening remote desktop…*
+- **Live status.** Every computer shows Online or Offline, plus which services answer (RDP, SSH), refreshed every few seconds.
+- **Shut down and restart** Linux computers over SSH with a dedicated key. A sudoers rule allows those two commands and nothing else.
+- **Menu bar / system tray.** Every device with its status, and Connect, Wake, Restart and Shut Down, without opening the window.
+- **Notifications** when a computer wakes up, finishes shutting down, or is back after a restart.
+- **Find devices.** Scan your network and add a computer without typing its MAC address.
+- **Wake any MAC address** with a one-off packet, without saving the device.
+- **Secrets stay on your machine.** RDP passwords are encrypted with the OS keychain (macOS Keychain, Windows DPAPI,
+  Linux Secret Service). Nothing is sent anywhere, and there is no account or cloud.
+- **Cross-platform.** macOS, Windows and Linux, with auto-updates from GitHub Releases.
+
+<table>
+  <tr>
+    <td><img src="docs/images/screen-rdp.png" alt="Remote desktop settings for a device" /></td>
+    <td><img src="docs/images/screen-power.png" alt="Shutdown and restart setup with copyable commands" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Per-device remote desktop settings</sub></td>
+    <td align="center"><sub>Guided one-time setup for shutdown and restart</sub></td>
+  </tr>
+</table>
+
+## Install
+
+Download the latest build for your system from **[Releases](https://github.com/MohsinGito/Knock/releases/latest)**:
+
+| System  | File                       |
+| ------- | -------------------------- |
+| macOS   | `Knock-x.y.z-arm64.dmg` (Apple silicon) or `Knock-x.y.z.dmg` (Intel) |
+| Windows | `Knock-Setup-x.y.z.exe`    |
+| Linux   | `Knock-x.y.z.AppImage` or `.deb` |
+
+Knock opens remote desktop sessions with **[FreeRDP](https://www.freerdp.com/)**. Install it once:
+
+```bash
+brew install freerdp                 # macOS
+sudo apt install freerdp3-sdl        # Ubuntu / Debian (or freerdp3-x11)
+winget install FreeRDP.FreeRDP       # Windows (optional: Knock falls back to Remote Desktop Connection)
+```
+
+Knock finds it automatically. You can also pick the program yourself in **Settings → Remote desktop**.
+
+> **macOS:** builds that aren't notarized need one right-click → **Open** the first time. On first use, macOS asks
+> whether Knock may find devices on your local network: choose **Allow**, or waking and status checks can't reach your computers.
+
+## Set up a computer
+
+Each computer needs a one-time setup. Knock only needs what you'll use.
+
+### 1. Wake-on-LAN (to wake it)
+
+1. In the computer's BIOS/UEFI, enable **Wake on LAN** (sometimes called *Power On by PCI-E* or *Resume by LAN*).
+2. In the OS, allow the network card to wake the machine:
+   - **Linux:** `sudo nmcli connection modify "<your connection>" 802-3-ethernet.wake-on-lan magic`
+   - **Windows:** Device Manager → network adapter → *Power Management* → *Allow this device to wake the computer* and *Only allow a magic packet*.
+3. Use a wired connection. Most Wi-Fi cards can't be woken.
+4. Give it a fixed address (a DHCP reservation in your router) so Knock always finds it.
+
+### 2. Remote desktop (to connect)
+
+- **Windows:** Settings → System → Remote Desktop → **On** (Pro or higher).
+- **Linux (GNOME):** Settings → System → Remote Desktop → enable **Remote Login**, then set a username and password.
+- **Linux (other desktops):** `sudo apt install xrdp && sudo systemctl enable --now xrdp`.
+
+In Knock, open the device's **Edit → Remote desktop** tab and enter that username and password.
+
+### 3. Shutdown and restart (Linux, optional)
+
+Open **Edit → Shutdown & restart**. Knock shows three commands with copy buttons to run on the Linux computer:
+
+1. Install and start SSH.
+2. Authorize Knock's SSH key. Knock creates its own ed25519 key; no password is involved.
+3. Add a sudoers rule that allows **only** `systemctl poweroff` and `systemctl reboot` without a password.
+
+Then enter the SSH username (`whoami` on that computer). The first connection pins the computer's SSH identity, and
+Knock refuses to connect if that identity changes.
+
+## How it works
+
+```mermaid
+flowchart LR
+  A([Connect]) --> B{RDP port<br/>answering?}
+  B -- yes --> F[Open FreeRDP]
+  B -- no --> C[Send magic packet<br/>to every broadcast address]
+  C --> D{Up within<br/>3 minutes?}
+  D -- "not yet (resend every 30 s)" --> D
+  D -- yes --> E[Wait for the login screen]
+  E --> F
+  D -- no --> X[Show why on the card]
+```
+
+- **Wake:** a standard magic packet (6 × `FF` followed by the MAC address 16 times), sent three times on UDP ports 9 and 7
+  to `255.255.255.255` and to each local network's broadcast address.
+- **Status:** TCP checks on ports 3389 (RDP) and 22 (SSH). A refused connection still means the machine is up. When both
+  ports go unanswered, Knock falls back to `ping`.
+- **Remote desktop:** FreeRDP receives its arguments on standard input, so the password never appears in the process list.
+  Full screen uses the display's native pixels with matching desktop scaling, plus clipboard, sound and H.264 graphics.
+- **Power:** an SSH session (via [`ssh2`](https://github.com/mscdex/ssh2)) runs `sudo -n systemctl poweroff|reboot`, and
+  nothing else. A connection that drops while the computer powers off counts as success.
+
+## Privacy & security
+
+| What                       | Where it lives                                                                  |
+| -------------------------- | ------------------------------------------------------------------------------- |
+| Devices and settings       | `devices.json`, `settings.json` in the app-data folder                          |
+| RDP passwords              | `secrets.json`, encrypted with the OS keychain via Electron `safeStorage`       |
+| SSH host fingerprints      | `known-hosts.json` (trust on first use)                                         |
+| Knock's SSH key            | `ssh/knock_ed25519` (mode `600`)                                                |
+| Logs                       | `logs/` (FreeRDP output per device)                                             |
+
+The app-data folder is `~/Library/Application Support/Knock` (macOS), `%APPDATA%\Knock` (Windows) or `~/.config/Knock`
+(Linux). Knock makes no network requests beyond your own devices and the GitHub update check. The UI runs sandboxed
+with context isolation and a strict Content-Security-Policy; it can only call the functions in `src/preload`.
+
+> Remote desktop certificates are not verified (`/cert:ignore`), because home RDP servers almost always use
+> self-signed certificates. Only connect to computers on networks you trust.
+
+## Troubleshooting
+
+| Symptom | Fix |
+| --- | --- |
+| Wake does nothing | Check that Wake-on-LAN is on in BIOS **and** the OS, the cable is plugged in, and the MAC address is that of the wired card. Some machines only wake from sleep, not from a full shutdown. |
+| *Didn't come online within 3 minutes* | The computer woke but remote desktop isn't running, or its address changed. Set a DHCP reservation, or raise the wait time in Settings. |
+| *Remote desktop rejected the username or password* | Re-enter them in **Edit → Remote desktop**. On GNOME these are the Remote Login credentials, not your account password. |
+| *sudo asked for a password* | Run step 3 of the shutdown setup again. |
+| *The device's SSH identity changed* | Expected after a reinstall: **Edit → Shutdown & restart → Forget**. Otherwise, check what's at that address. |
+| FreeRDP not found | Install it (see [Install](#install)) or point Knock at it in **Settings → Remote desktop**. |
+
+Logs: **Help → Open Logs Folder**.
+
+## Development
+
+Requires Node 22.12+.
+
+```bash
+npm install
+npm run dev          # the app with hot reload
+npm run check        # typecheck + lint + tests
+npm run dist         # installers for the current OS → release/
+```
+
+| Path | What's there |
+| --- | --- |
+| `src/main/index.ts` | Electron main: window, tray, menus, notifications, updates, IPC |
+| `src/main/core/` | The engine, with no Electron imports: `wol`, `probe`, `rdp`, `ssh`, `discover`, `store`, `knock` (status and connect flow) |
+| `src/preload/` | The typed bridge (`window.knock`), the UI's only access to the system |
+| `src/renderer/` | React 19 + Tailwind v4 + Radix UI: `app/` (shell), `features/` (devices, settings), `components/ui/` (kit) |
+| `src/shared/types.ts` | Types shared by all three |
+| `test/` | Vitest unit tests for the engine |
+
+**Stack:** Electron · TypeScript · React 19 · Tailwind CSS v4 · Radix UI · Zustand · electron-vite · electron-builder ·
+electron-updater · ssh2 · Vitest · Biome.
+
+### Releasing
+
+Push a version tag. GitHub Actions builds macOS, Windows and Linux installers and publishes them to a draft release:
+
+```bash
+npm version minor && git push --follow-tags
+```
+
+To sign and notarize the macOS build, add these repository secrets: `MAC_CERT_P12_BASE64` (the Developer ID Application
+certificate exported as `.p12`, base64-encoded), `MAC_CERT_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and
+`APPLE_TEAM_ID`. Without them, the builds are unsigned.
+
+## Roadmap
+
+- **Away from home:** a small always-on relay (Raspberry Pi, NAS) reachable over Tailscale/WireGuard, so Knock can
+  wake computers when you're not on the same network.
+- Windows shutdown/restart over SSH (OpenSSH Server ships with Windows).
+- Scheduled wake and shutdown.
+- A built-in RDP viewer.
+
+## License
+
+[MIT](LICENSE) © 2026 Mohsin Iqbal

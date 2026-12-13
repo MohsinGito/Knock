@@ -1,0 +1,72 @@
+@import "tailwindcss";
+
+/* Mosim's theme: neutral greys, dense, one blue accent, a violet→cyan brand gradient. */
+@theme {
+  --color-bg: #15171b;
+  --color-bg-2: #1a1d22;
+  --color-surface: #1e2126;
+  --color-surface-2: #262a31;
+  --color-surface-3: #2e333b;
+  --color-line: #33373f;
+  --color-line-2: #40454f;
+  --color-fg: #dfe3ea;
+  --color-muted: #8d94a3;
+  --color-faint: #5d6472;
+  --color-accent: #4c9dff;
+  --color-accent-strong: #2d5d99;
+  --color-ok: #22c55e;
+  --color-warn: #f5a524;
+  --color-bad: #f05252;
+  --color-violet: #a77cff;
+  --color-brand-a: #a78bfa;
+  --color-brand-b: #4fd1ff;
+  --font-sans: Inter, -apple-system, "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --animate-in: fade-in 120ms ease-out;
+  @keyframes fade-in {
+    from { opacity: 0; transform: translateY(2px); }
+    to { opacity: 1; transform: none; }
+  }
+}
+
+@layer base {
+  :root { color-scheme: dark; }
+  html, body, #root { height: 100%; }
+  body {
+    @apply bg-bg text-fg font-sans antialiased overflow-hidden select-none;
+    font-size: 13px;
+    line-height: 1.45;
+  }
+  input, textarea, pre, .selectable { user-select: text; }
+  * { border-color: var(--color-line); }
+  ::selection { background: color-mix(in oklab, var(--color-accent) 35%, transparent); }
+  :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; border-radius: 4px; }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-thumb { background: var(--color-surface-3); border: 3px solid transparent; background-clip: padding-box; border-radius: 99px; }
+  ::-webkit-scrollbar-thumb:hover { background-color: var(--color-line-2); }
+  ::-webkit-scrollbar-corner { background: transparent; }
+}
+
+.brand-text {
+  background: linear-gradient(135deg, var(--color-brand-a), var(--color-brand-b));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* The window's title bar is draggable; its controls aren't. */
+.drag { -webkit-app-region: drag; }
+.no-drag, .drag button, .drag input, .drag a { -webkit-app-region: no-drag; }
+
+/* Presence dots. */
+.dot { width: 9px; height: 9px; border-radius: 99px; flex: none; background: var(--color-faint); }
+.dot-online { background: var(--color-ok); box-shadow: 0 0 0 4px color-mix(in oklab, var(--color-ok) 18%, transparent); }
+.dot-busy { background: var(--color-warn); animation: pulse 1.2s ease-in-out infinite; }
+.dot-unknown { background: transparent; border: 2px solid var(--color-faint); }
+.dot-error { background: var(--color-bad); }
+@keyframes pulse { 50% { box-shadow: 0 0 0 6px color-mix(in oklab, var(--color-warn) 25%, transparent); } }
+
+/* A device that's online gets a faint brand glow along its top edge. */
+.glow-online { background-image: linear-gradient(180deg, color-mix(in oklab, var(--color-brand-b) 6%, transparent), transparent 60%); }

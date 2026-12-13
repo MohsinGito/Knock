@@ -1,0 +1,303 @@
+// Knock's engine: devices, live status, and the wake → boot → remote desktop flow. Electron-free, so it's testable.
+import { EventEmitter } from 'node:events';
+import { join } from 'node:path';
+import type { Activity, ActivityKind, Device, DeviceInput, DeviceState, DeviceView, StateMap } from '@shared/types';
+import { discover } from './discover';
+import { checkPort, probe, RDP_PORT } from './probe';
+import { findFreerdp, launchFreerdp, launchMstsc, rdpArgs, rdpError, type Screen } from './rdp';
+import { HostKeyMismatch, type PowerAction, power } from './ssh';
+import type { Store } from './store';
+import { normalizeHost, normalizeMac, normalizeName, normalizeUser, UserError } from './validate';
+import { wake } from './wol';
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const WATCH_MS = 180_000; // how long a wake / shutdown / restart is followed before giving up
+const ERROR_MS = 60_000; // how long a failure stays on the card
+
+export type Host = {
+  logsDir: string;
+  screen(): Screen;
+  notify(title: string, body: string): void;
+};
+
+export class Knock extends EventEmitter {
+  private state = new Map<string, DeviceState>();
+  private timer: NodeJS.Timeout | null = null;
+  private checking = false;
+  private wentOffline = new Set<string>(); // restarts seen going down
+
+  constructor(
+    readonly store: Store,
+    private host: Host,
+  ) {
+    super();
+  }
+
+  // ---------- views ----------
+  view(d: Device): DeviceView {
+    return { ...d, hasRdpPassword: this.store.hasPassword(d.id), hasHostKey: !!this.store.hostKey(d.id) };
+  }
+
+  devices(): DeviceView[] {
+    return this.store.devices().map((d) => this.view(d));
+  }
+
+  states(): StateMap {
+    const out: StateMap = {};
+    for (const d of this.store.devices()) out[d.id] = this.stateOf(d.id);
+    return out;
+  }
+
+  private stateOf(id: string): DeviceState {
+    let s = this.state.get(id);
+    if (!s) this.state.set(id, (s = { presence: 'unknown', rdp: false, ssh: false, checkedAt: null, activity: null }));
+    return s;
+  }
+
+  private emitDevices() {
+    this.emit('devices', this.devices());
+  }
+
+  private emitState() {
+    this.emit('state', this.states());
+  }
+
+  private setActivity(id: string, kind: ActivityKind, phase: Activity['phase'], message: string, busy = true) {
+    this.stateOf(id).activity = { kind, phase, message, at: Date.now(), busy };
+    this.emitState();
+  }
+
+  private clearActivity(id: string) {
+    this.stateOf(id).activity = null;
+    this.emitState();
+  }
+
+  private must(id: string): Device {
+    const d = this.store.device(id);
+    if (!d) throw new UserError('That device no longer exists.');
+    return d;
+  }
+
+  // ---------- devices ----------
+  private clean(input: DeviceInput, base?: Device) {
+    return {
+      name: normalizeName(input.name ?? base?.name),
+      mac: normalizeMac(input.mac ?? base?.mac),
+      host: normalizeHost(input.host ?? base?.host),
+      rdpUser: normalizeUser(input.rdpUser ?? base?.rdpUser, 'remote desktop username'),
+      sshUser: normalizeUser(input.sshUser ?? base?.sshUser, 'SSH username'),
+      fullscreen: input.fullscreen ?? base?.fullscreen ?? true,
+    };
+  }
+
+  async add(input: DeviceInput): Promise<DeviceView> {
+    const d = this.store.addDevice(this.clean(input));
+    if (input.rdpPassword) await this.store.setPassword(d.id, input.rdpPassword);
+    this.emitDevices();
+    void this.check();
+    return this.view(d);
+  }
+
+  async update(id: string, input: DeviceInput): Promise<DeviceView> {
+    const before = this.must(id);
+    const next = this.clean(input, before);
+    const d = this.store.updateDevice(id, next);
+    if (input.rdpPassword !== undefined) await this.store.setPassword(id, input.rdpPassword);
+    // A different machine at that address has a different SSH identity.
+    if (next.host !== before.host) this.store.setHostKey(id, null);
+    this.emitDevices();
+    void this.check();
+    return this.view(d);
+  }
+
+  remove(id: string) {
+    this.store.removeDevice(id);
+    this.state.delete(id);
+    this.emitDevices();
+    this.emitState();
+  }
+
+  forgetHostKey(id: string) {
+    this.store.setHostKey(id, null);
+    this.emitDevices();
+  }
+
+  // ---------- status ----------
+  start() {
+    void this.check();
+  }
+
+  stop() {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+  }
+
+  private schedule() {
+    if (this.timer) clearTimeout(this.timer);
+    const busy = [...this.state.values()].some((s) => s.activity?.busy);
+    const every = busy ? 2000 : Math.max(2, this.store.settings().pollInterval) * 1000;
+    this.timer = setTimeout(() => void this.check(), every);
+  }
+
+  /** Checks every device once, then follows up on what's in progress. */
+  async check() {
+    if (this.checking) return;
+    this.checking = true;
+    try {
+      const devices = this.store.devices();
+      const results = await Promise.all(devices.map(async (d) => [d, d.host ? await probe(d.host) : null] as const));
+      for (const [d, r] of results) {
+        const s = this.stateOf(d.id);
+        s.presence = !r ? 'unknown' : r.online ? 'online' : 'offline';
+        s.rdp = !!r?.rdp;
+        s.ssh = !!r?.ssh;
+        s.checkedAt = Date.now();
+        this.follow(d, s);
+      }
+      this.emitState();
+    } finally {
+      this.checking = false;
+      this.schedule();
+    }
+  }
+
+  /** Resolves wake / shutdown / restart once the status shows they happened. */
+  private follow(d: Device, s: DeviceState) {
+    const a = s.activity;
+    if (!a) return;
+    const age = Date.now() - a.at;
+    if (!a.busy) {
+      if (age > ERROR_MS) s.activity = null;
+      return;
+    }
+    if (a.kind === 'connect') return; // the connect flow owns its own activity
+    const done =
+      (a.kind === 'wake' && s.presence === 'online') ||
+      (a.kind === 'shutdown' && s.presence === 'offline') ||
+      (a.kind === 'restart' && this.wentOffline.has(d.id) && s.presence === 'online');
+    if (a.kind === 'restart' && s.presence === 'offline') this.wentOffline.add(d.id);
+    if (done) {
+      s.activity = null;
+      this.wentOffline.delete(d.id);
+      const words = { wake: 'is awake', shutdown: 'has shut down', restart: 'is back up' } as const;
+      this.host.notify(d.name, `${d.name} ${words[a.kind]}.`);
+    } else if (age > WATCH_MS) {
+      const words = {
+        wake: "didn't wake up within 3 minutes",
+        shutdown: 'still answers after 3 minutes',
+        restart: "didn't come back within 3 minutes",
+      } as const;
+      s.activity = { ...a, phase: 'error', message: `It ${words[a.kind]}.`, busy: false, at: Date.now() };
+      this.wentOffline.delete(d.id);
+    }
+  }
+
+  // ---------- actions ----------
+  private async sendWake(d: Device) {
+    const r = await wake(d.mac);
+    this.store.updateDevice(d.id, { lastWake: Date.now() });
+    this.emitDevices();
+    return r;
+  }
+
+  async wake(id: string) {
+    const d = this.must(id);
+    const r = await this.sendWake(d);
+    if (d.host && this.stateOf(id).presence !== 'online') {
+      this.setActivity(id, 'wake', 'booting', 'Waking up…');
+      this.schedule();
+    }
+    return r;
+  }
+
+  wakeMac(mac: string) {
+    return wake(normalizeMac(mac));
+  }
+
+  async power(id: string, action: PowerAction) {
+    const d = this.must(id);
+    if (!d.host || !d.sshUser) throw new UserError('Set the address and SSH user first (Edit → Power).');
+    try {
+      await power({
+        host: d.host,
+        user: d.sshUser,
+        keyPath: this.store.settings().sshKeyPath,
+        action,
+        knownFingerprint: this.store.hostKey(id),
+        onNewHostKey: (fp) => {
+          this.store.setHostKey(id, fp);
+          this.emitDevices();
+        },
+      });
+    } catch (e) {
+      throw e instanceof HostKeyMismatch ? new UserError(e.message) : e;
+    }
+    this.wentOffline.delete(id);
+    this.setActivity(id, action, 'sent', action === 'shutdown' ? 'Shutting down…' : 'Restarting…');
+    this.schedule();
+  }
+
+  /** Wake if needed, wait for remote desktop to answer, then open it. Runs in the background; progress goes to state. */
+  connect(id: string) {
+    const d = this.must(id);
+    if (!d.host) throw new UserError('Set the device address first (Edit).');
+    if (!d.rdpUser || !this.store.hasPassword(id)) throw new UserError('Set the remote desktop username and password first (Edit → Remote desktop).');
+    if (this.stateOf(id).activity?.kind === 'connect' && this.stateOf(id).activity?.busy) return;
+    this.setActivity(id, 'connect', 'checking', 'Checking…');
+    void this.connectFlow(d).catch((e) => this.setActivity(id, 'connect', 'error', e instanceof Error ? e.message : String(e), false));
+  }
+
+  private async connectFlow(d: Device) {
+    const id = d.id;
+    const { bootTimeout } = this.store.settings();
+    if ((await checkPort(d.host, RDP_PORT, 1500)) !== 'open') {
+      this.setActivity(id, 'connect', 'waking', 'Waking up…');
+      await this.sendWake(d);
+      const start = Date.now();
+      let lastPacket = start;
+      this.setActivity(id, 'connect', 'booting', 'Waiting for it to boot…');
+      while ((await checkPort(d.host, RDP_PORT, 1500)) !== 'open') {
+        if (Date.now() - start > bootTimeout * 1000) throw new Error(`It didn't come online within ${Math.round(bootTimeout / 60)} minutes.`);
+        if (Date.now() - lastPacket > 30_000) {
+          await wake(d.mac); // resend in case the first was missed
+          lastPacket = Date.now();
+        }
+        await sleep(2000);
+      }
+      await sleep(4000); // let the login screen finish starting
+      this.host.notify(d.name, `${d.name} is awake. Opening remote desktop…`);
+    }
+    this.setActivity(id, 'connect', 'opening', 'Opening remote desktop…');
+    await this.openRemoteDesktop(d);
+  }
+
+  private async openRemoteDesktop(d: Device) {
+    const password = await this.store.password(d.id);
+    if (!password) throw new Error("Knock couldn't read the saved password. Enter it again in Edit.");
+    const binary = findFreerdp(this.store.settings().freerdpPath);
+    if (!binary) {
+      if (process.platform === 'win32') {
+        launchMstsc({ host: d.host, user: d.rdpUser, password, fullscreen: d.fullscreen });
+        return this.setActivity(d.id, 'connect', 'connected', 'Remote desktop opened', false);
+      }
+      throw new Error('FreeRDP is not installed. See Settings → Remote desktop.');
+    }
+    const args = rdpArgs({ host: d.host, user: d.rdpUser, password, title: d.name, fullscreen: d.fullscreen, screen: this.host.screen() });
+    const session = launchFreerdp({ id: d.id, binary, args, logPath: join(this.host.logsDir, `rdp-${d.id}.log`) });
+    // Most failures (missing library, refused) end the process at once; a wrong password can take a few seconds more.
+    const launched = Date.now();
+    const early = await Promise.race([session.exited, sleep(3000).then(() => null)]);
+    if (early && early.code !== 0) throw new Error(rdpError(early.log));
+    void session.exited.then((r) => {
+      if (r.code !== 0 && Date.now() - launched < 30_000) this.setActivity(d.id, 'connect', 'error', rdpError(r.log), false);
+    });
+    this.setActivity(d.id, 'connect', 'connected', 'Remote desktop opened', false);
+    setTimeout(() => {
+      if (this.stateOf(d.id).activity?.phase === 'connected') this.clearActivity(d.id);
+    }, 8000);
+  }
+
+  discover() {
+    return discover(new Set(this.store.devices().map((d) => d.mac)));
+  }
+}

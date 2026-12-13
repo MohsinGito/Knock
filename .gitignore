@@ -1,0 +1,29 @@
+# Dependencies and build output
+node_modules/
+out/
+release/
+dist/
+*.tsbuildinfo
+coverage/
+
+# Never commit personal data: devices, passwords, keys, logs.
+# Knock keeps all of these in the OS app-data folder, not in the repo.
+.env
+.env.*
+!.env.example
+devices.json
+secrets.json
+settings.json
+*.pem
+*.key
+*_ed25519
+*_ed25519.pub
+id_*
+*.log
+.rdp-*.pid
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
