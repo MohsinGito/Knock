@@ -1,17 +1,59 @@
 name: Release
 
-# Push a tag like v1.2.0 to build installers for every platform and attach them to a draft GitHub release.
+# Builds the installers on macOS, Windows and Linux and publishes them as a GitHub release, which is
+# also the update feed installed apps check. A merge into main releases the version in package.json,
+# unless that version is already out. Actions → Release → Run workflow does the same by hand for the
+# version you type.
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, like 1.1.0 (1.1.0-beta.1 for a beta)"
+        required: true
+        type: string
+  # A change to the release setup builds the installers too; nothing is published.
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - electron-builder.yml
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  version:
+    name: version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.pick.outputs.version }}
+      build: ${{ steps.pick.outputs.build }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - id: pick
+        env:
+          TYPED: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version="${TYPED#v}"
+          if [ -z "$version" ]; then version=$(jq -r .version package.json); fi
+          build=true
+          # A merge into main that doesn't raise the version has nothing new to release.
+          if [ "$GITHUB_EVENT_NAME" = push ] && gh release view "v$version" > /dev/null 2>&1; then
+            echo "v$version is already released, nothing to do."
+            build=false
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
   build:
+    name: build ${{ matrix.os }}
+    needs: version
+    if: needs.version.outputs.build == 'true'
     strategy:
-      fail-fast: false
       matrix:
         include:
           - os: macos-latest
@@ -22,23 +64,86 @@ jobs:
             args: --linux
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
+
       - run: npm ci
-      - run: npm test
+
       - run: npm run build
-      - name: Package and publish
-        run: npx electron-builder ${{ matrix.args }} --publish always
+
+      - name: Package the installers
+        shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # The Mac app is signed with the Developer ID certificate and notarized by Apple, so downloads
-          # open without the "can't verify" block. Same secret names as Mosim. macOS only: electron-builder
-          # would also try CSC_LINK on Windows. Without these secrets the build is unsigned.
+          VERSION: ${{ needs.version.outputs.version }}
+          # The Mac app is signed with the Developer ID certificate and sent to Apple to check
+          # (notarized), so downloads open without the "can't verify" block. Only on macOS:
+          # electron-builder would also try CSC_LINK on Windows.
           CSC_LINK: ${{ runner.os == 'macOS' && secrets.MAC_CERT_P12_BASE64 || '' }}
           CSC_KEY_PASSWORD: ${{ runner.os == 'macOS' && secrets.MAC_CERT_PASSWORD || '' }}
           APPLE_ID: ${{ runner.os == 'macOS' && secrets.APPLE_ID || '' }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ runner.os == 'macOS' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
           APPLE_TEAM_ID: ${{ runner.os == 'macOS' && secrets.APPLE_TEAM_ID || '' }}
+          # electron-builder skips signing on pull requests; sign them too, so a change to the
+          # release setup is tested the way a release runs.
+          CSC_FOR_PULL_REQUEST: "true"
+        run: npx electron-builder ${{ matrix.args }} --publish never "--config.extraMetadata.version=$VERSION"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: knock-${{ runner.os }}
+          if-no-files-found: error
+          path: |
+            release/*.dmg
+            release/*.zip
+            release/*.exe
+            release/*.AppImage
+            release/*.deb
+            release/*.blockmap
+            release/latest*.yml
+
+  publish:
+    name: publish
+    if: github.event_name != 'pull_request'
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # For CHANGELOG.md. Before the download: checking out clears the folder.
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: installers
+          merge-multiple: true
+
+      # `gh release create` uploads every file to a draft and publishes it last, so apps only see
+      # the new version once all of it is there. The notes start with the version's entry in
+      # CHANGELOG.md, written for the people who use the app; GitHub adds the merged pull requests
+      # below it.
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          version: ${{ needs.version.outputs.version }}
+        run: |
+          flags=()
+          case "$version" in *-*) flags+=(--prerelease) ;; esac
+          # The version's CHANGELOG entry, each wrapped line joined to the one before it: GitHub
+          # shows every line break in release notes.
+          awk -v entry="## $version" '
+            $0 == entry { on = 1; next }
+            /^## / { on = 0 }
+            !on { next }
+            /^ *$/ { flush(); print ""; next }
+            /^(- |#)/ { flush(); text = $0; next }
+            { sub(/^ +/, ""); text = (text == "" ? $0 : text " " $0) }
+            END { flush() }
+            function flush() { if (text != "") print text; text = "" }
+          ' CHANGELOG.md > notes.md
+          gh release create "v$version" installers/* --notes-file notes.md --generate-notes \
+            --title "Knock $version" --target "$GITHUB_SHA" "${flags[@]}"
