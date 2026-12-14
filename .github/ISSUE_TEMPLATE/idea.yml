@@ -1,0 +1,17 @@
+name: Idea
+description: Something Knock should do, or do better
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What do you want?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why? What are you trying to do?
+      description: Your setup and what you were doing when you wanted this.
+    validations:
+      required: true
