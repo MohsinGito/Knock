@@ -63,8 +63,13 @@ export function DiscoverDialog() {
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-[13px]">{d.hostname ?? <span className="text-muted">Unnamed device</span>}</div>
                       <div className="selectable font-mono text-[11.5px] text-faint">
-                        {d.ip} · {d.mac}
+                        {d.ip} · {d.mac || 'MAC unknown'}
                       </div>
+                    </div>
+                    <div className="flex gap-1">
+                      {d.rdp ? <Badge tone="accent">RDP</Badge> : null}
+                      {d.ssh ? <Badge tone="violet">SSH</Badge> : null}
+                      {d.smb ? <Badge>Files</Badge> : null}
                     </div>
                     {d.known ? (
                       <Badge tone="ok">added</Badge>

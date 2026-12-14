@@ -1,10 +1,23 @@
 // Knock's engine: devices, live status, and the wake → boot → remote desktop flow. Electron-free, so it's testable.
 import { EventEmitter } from 'node:events';
 import { join } from 'node:path';
-import type { Activity, ActivityKind, Device, DeviceInput, DeviceState, DeviceView, StateMap } from '@shared/types';
+import type { Activity, ActivityKind, Device, DeviceInput, DeviceState, DeviceView, Scan, StateMap } from '@shared/types';
 import { discover } from './discover';
 import { checkPort, probe, RDP_PORT } from './probe';
-import { closeSession, findFreerdp, hasSession, launchFreerdp, launchMstsc, rdpArgs, rdpError, type Screen } from './rdp';
+import {
+  type AppHome,
+  closeSession,
+  deviceApp,
+  findFreerdp,
+  focusSession,
+  launchFreerdp,
+  launchMstsc,
+  rdpArgs,
+  rdpError,
+  removeDeviceApp,
+  type Screen,
+  sessionInfo,
+} from './rdp';
 import { HostKeyMismatch, type PowerAction, power } from './ssh';
 import type { Store } from './store';
 import { normalizeHost, normalizeMac, normalizeName, normalizeUser, UserError } from './validate';
@@ -13,9 +26,13 @@ import { wake } from './wol';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const WATCH_MS = 180_000; // how long a wake / shutdown / restart is followed before giving up
 const ERROR_MS = 60_000; // how long a failure stays on the card
+const SCAN_FIRST_MS = 4_000; // the first background scan, once startup has settled
+const SCAN_EVERY_MS = 10 * 60_000; // then a look around the network this often
 
 export type Host = {
   logsDir: string;
+  /** macOS: where each device's remote desktop app is made (see rdp.ts deviceApp). */
+  apps?: AppHome | null;
   screen(): Screen;
   notify(title: string, body: string): void;
 };
@@ -25,6 +42,9 @@ export class Knock extends EventEmitter {
   private timer: NodeJS.Timeout | null = null;
   private checking = false;
   private wentOffline = new Set<string>(); // restarts seen going down
+  private scanState: Scan = { at: null, scanning: false, found: [] };
+  private scanning: Promise<Scan> | null = null;
+  private scanTimer: NodeJS.Timeout | null = null;
 
   constructor(
     readonly store: Store,
@@ -50,7 +70,11 @@ export class Knock extends EventEmitter {
 
   private stateOf(id: string): DeviceState {
     let s = this.state.get(id);
-    if (!s) this.state.set(id, (s = { presence: 'unknown', rdp: false, ssh: false, checkedAt: null, activity: null, session: false }));
+    if (!s)
+      this.state.set(
+        id,
+        (s = { presence: 'unknown', rdp: false, ssh: false, checkedAt: null, activity: null, session: null, latency: null, onlineSince: null }),
+      );
     return s;
   }
 
@@ -113,6 +137,7 @@ export class Knock extends EventEmitter {
   remove(id: string) {
     this.store.removeDevice(id);
     this.state.delete(id);
+    if (this.host.apps) removeDeviceApp(this.host.apps, id);
     this.emitDevices();
     this.emitState();
   }
@@ -125,11 +150,14 @@ export class Knock extends EventEmitter {
   // ---------- status ----------
   start() {
     void this.check();
+    this.scanTimer = setTimeout(() => this.backgroundScan(), SCAN_FIRST_MS);
   }
 
   stop() {
     if (this.timer) clearTimeout(this.timer);
+    if (this.scanTimer) clearTimeout(this.scanTimer);
     this.timer = null;
+    this.scanTimer = null;
   }
 
   private schedule() {
@@ -148,9 +176,14 @@ export class Knock extends EventEmitter {
       const results = await Promise.all(devices.map(async (d) => [d, d.host ? await probe(d.host) : null] as const));
       for (const [d, r] of results) {
         const s = this.stateOf(d.id);
+        const before = s.presence;
         s.presence = !r ? 'unknown' : r.online ? 'online' : 'offline';
+        // Only a computer seen coming up has a known start; one already on when Knock started doesn't.
+        if (s.presence !== 'online') s.onlineSince = null;
+        else if (before === 'offline') s.onlineSince = Date.now();
         s.rdp = !!r?.rdp;
         s.ssh = !!r?.ssh;
+        s.latency = r?.latency ?? null;
         s.checkedAt = Date.now();
         this.follow(d, s);
       }
@@ -179,6 +212,7 @@ export class Knock extends EventEmitter {
     if (done) {
       s.activity = null;
       this.wentOffline.delete(d.id);
+      if (a.kind === 'wake') this.recordBoot(d.id, Date.now() - a.at);
       const words = { wake: 'is awake', shutdown: 'has shut down', restart: 'is back up' } as const;
       this.host.notify(d.name, `${d.name} ${words[a.kind]}.`);
     } else if (age > WATCH_MS) {
@@ -193,6 +227,12 @@ export class Knock extends EventEmitter {
   }
 
   // ---------- actions ----------
+  private recordBoot(id: string, ms: number) {
+    if (!this.store.device(id)) return;
+    this.store.updateDevice(id, { lastBootMs: ms });
+    this.emitDevices();
+  }
+
   private async sendWake(d: Device) {
     const r = await wake(d.mac);
     this.store.updateDevice(d.id, { lastWake: Date.now() });
@@ -264,6 +304,7 @@ export class Knock extends EventEmitter {
         }
         await sleep(2000);
       }
+      this.recordBoot(id, Date.now() - start);
       await sleep(4000); // let the login screen finish starting
       this.host.notify(d.name, `${d.name} is awake. Opening remote desktop…`);
     }
@@ -271,44 +312,104 @@ export class Knock extends EventEmitter {
     await this.openRemoteDesktop(d);
   }
 
-  private async openRemoteDesktop(d: Device) {
+  /** Opens the device's remote desktop. `fullscreen` overrides the device's setting for this window only. */
+  private async openRemoteDesktop(d: Device, o: { fullscreen?: boolean; quiet?: boolean } = {}) {
+    const fullscreen = o.fullscreen ?? d.fullscreen;
     const password = await this.store.password(d.id);
     if (!password) throw new Error("Knock couldn't read the saved password. Enter it again in Edit.");
     const binary = findFreerdp(this.store.settings().freerdpPath);
     if (!binary) {
       if (process.platform === 'win32') {
-        launchMstsc({ host: d.host, user: d.rdpUser, password, fullscreen: d.fullscreen });
+        launchMstsc({ host: d.host, user: d.rdpUser, password, fullscreen });
         return this.setActivity(d.id, 'connect', 'connected', 'Remote desktop opened', false);
       }
       throw new Error('FreeRDP is not installed. See Settings → Remote desktop.');
     }
-    const args = rdpArgs({ host: d.host, user: d.rdpUser, password, title: d.name, fullscreen: d.fullscreen, screen: this.host.screen() });
-    const session = launchFreerdp({ id: d.id, binary, args, logPath: join(this.host.logsDir, `rdp-${d.id}.log`) });
+    const args = rdpArgs({ host: d.host, user: d.rdpUser, password, title: d.name, fullscreen, screen: this.host.screen() });
+    const app = this.host.apps ? deviceApp(this.host.apps, { id: d.id, name: d.name, binary }) : null;
+    const session = launchFreerdp({
+      id: d.id,
+      binary: app?.binary ?? binary,
+      app: app?.app,
+      fullscreen,
+      args,
+      logPath: join(this.host.logsDir, `rdp-${d.id}.log`),
+    });
     // Most failures (missing library, refused) end the process at once; a wrong password can take a few seconds more.
     const launched = Date.now();
     const early = await Promise.race([session.exited, sleep(3000).then(() => null)]);
     if (early && early.code !== 0 && !early.closed) throw new Error(rdpError(early.log));
     void session.exited.then((r) => {
       const s = this.stateOf(d.id);
-      s.session = hasSession(d.id); // another window may have replaced this one
+      s.session = sessionInfo(d.id); // another window may have replaced this one
       if (r.code !== 0 && !r.closed && Date.now() - launched < 30_000) this.setActivity(d.id, 'connect', 'error', rdpError(r.log), false);
       else this.emitState();
     });
     if (early) return this.clearActivity(d.id); // closed again at once without an error
-    this.stateOf(d.id).session = true;
+    this.stateOf(d.id).session = sessionInfo(d.id);
     this.clearActivity(d.id);
-    this.host.notify(d.name, `Connected to ${d.name}.`);
+    if (!o.quiet) this.host.notify(d.name, `Connected to ${d.name}.`);
   }
 
   /** Closes the remote desktop window Knock opened to this device. */
   disconnect(id: string) {
     if (!closeSession(id)) {
-      this.stateOf(id).session = false;
+      this.stateOf(id).session = null;
       this.emitState();
     }
   }
 
-  discover() {
-    return discover(new Set(this.store.devices().map((d) => d.mac)));
+  /** Brings the device's remote desktop window to the front. */
+  async showSession(id: string) {
+    const d = this.must(id);
+    if (!sessionInfo(id)) throw new UserError(`${d.name}'s remote desktop isn't open.`);
+    if (!(await focusSession(id))) throw new UserError(`Knock couldn't bring ${d.name}'s window forward. Find it in the Dock or taskbar.`);
+  }
+
+  /**
+   * Reopens an open remote desktop full screen or in a window. FreeRDP can't switch an open window itself (only its
+   * own Ctrl+Alt+Enter can), so Knock reconnects; the computer keeps the signed-in session, so nothing is lost.
+   */
+  reopen(id: string, fullscreen: boolean) {
+    const d = this.must(id);
+    const a = this.stateOf(id).activity;
+    if (a?.busy) return;
+    this.setActivity(id, 'connect', 'opening', fullscreen ? 'Switching to full screen…' : 'Switching to a window…');
+    void this.openRemoteDesktop(d, { fullscreen, quiet: true }).catch((e) =>
+      this.setActivity(id, 'connect', 'error', e instanceof Error ? e.message : String(e), false),
+    );
+  }
+
+  // ---------- network scan ----------
+  lastScan(): Scan {
+    return { ...this.scanState, found: this.scanState.found.map((f) => ({ ...f })) };
+  }
+
+  /** Looks around the local network. A scan already running is shared, not started twice. */
+  scan(): Promise<Scan> {
+    if (this.scanning) return this.scanning;
+    this.scanState = { ...this.scanState, scanning: true };
+    this.emit('scan', this.lastScan());
+    const devices = this.store.devices();
+    this.scanning = discover({ macs: new Set(devices.map((d) => d.mac)), hosts: new Set(devices.map((d) => d.host).filter(Boolean)) })
+      .then((found) => {
+        this.scanState = { at: Date.now(), scanning: false, found };
+        return this.lastScan();
+      })
+      .finally(() => {
+        this.scanning = null;
+        this.scanState = { ...this.scanState, scanning: false };
+        this.emit('scan', this.lastScan());
+      });
+    return this.scanning;
+  }
+
+  private backgroundScan() {
+    this.scan().catch((e) => console.warn('Network scan failed:', e instanceof Error ? e.message : e));
+    this.scanTimer = setTimeout(() => this.backgroundScan(), SCAN_EVERY_MS);
+  }
+
+  async discover() {
+    return (await this.scan()).found;
   }
 }
