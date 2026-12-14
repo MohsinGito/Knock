@@ -6,6 +6,8 @@ import { DeviceDialog } from '@/features/devices/DeviceDialog';
 import { DeviceList } from '@/features/devices/DeviceList';
 import { DiscoverDialog } from '@/features/devices/DiscoverDialog';
 import { WakeMacDialog } from '@/features/devices/WakeMacDialog';
+import { HouseMap } from '@/features/map/HouseMap';
+import { Inspector } from '@/features/map/Inspector';
 import { SettingsDialog } from '@/features/settings/SettingsDialog';
 import { knock, openDialog, useKnock } from '@/lib/knock';
 import { StatusBar } from './StatusBar';
@@ -29,13 +31,19 @@ function useCommands() {
 
 export function App() {
   const ready = useKnock((s) => s.ready);
+  const map = useKnock((s) => s.view === 'map' && s.devices.length > 0);
   useCommands();
   return (
     <TooltipProvider>
       <div className="flex h-full flex-col">
         <TitleBar />
-        <main className="min-h-0 flex-1 overflow-y-auto">
-          {ready ? (
+        <main className={map && ready ? 'flex min-h-0 flex-1' : 'min-h-0 flex-1 overflow-y-auto'}>
+          {ready && map ? (
+            <>
+              <HouseMap />
+              <Inspector />
+            </>
+          ) : ready ? (
             <DeviceList />
           ) : (
             <div className="grid h-full place-items-center">

@@ -1,7 +1,7 @@
 // Knock's engine: devices, live status, and the wake → boot → remote desktop flow. Electron-free, so it's testable.
 import { EventEmitter } from 'node:events';
 import { join } from 'node:path';
-import type { Activity, ActivityKind, Device, DeviceInput, DeviceState, DeviceView, StateMap } from '@shared/types';
+import type { Activity, ActivityKind, Device, DeviceInput, DeviceState, DeviceView, Scan, StateMap } from '@shared/types';
 import { discover } from './discover';
 import { checkPort, probe, RDP_PORT } from './probe';
 import { closeSession, findFreerdp, hasSession, launchFreerdp, launchMstsc, rdpArgs, rdpError, type Screen } from './rdp';
@@ -13,6 +13,8 @@ import { wake } from './wol';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const WATCH_MS = 180_000; // how long a wake / shutdown / restart is followed before giving up
 const ERROR_MS = 60_000; // how long a failure stays on the card
+const SCAN_FIRST_MS = 4_000; // the first background scan, once startup has settled
+const SCAN_EVERY_MS = 10 * 60_000; // then a look around the network this often
 
 export type Host = {
   logsDir: string;
@@ -25,6 +27,9 @@ export class Knock extends EventEmitter {
   private timer: NodeJS.Timeout | null = null;
   private checking = false;
   private wentOffline = new Set<string>(); // restarts seen going down
+  private scanState: Scan = { at: null, scanning: false, found: [] };
+  private scanning: Promise<Scan> | null = null;
+  private scanTimer: NodeJS.Timeout | null = null;
 
   constructor(
     readonly store: Store,
@@ -50,7 +55,11 @@ export class Knock extends EventEmitter {
 
   private stateOf(id: string): DeviceState {
     let s = this.state.get(id);
-    if (!s) this.state.set(id, (s = { presence: 'unknown', rdp: false, ssh: false, checkedAt: null, activity: null, session: false }));
+    if (!s)
+      this.state.set(
+        id,
+        (s = { presence: 'unknown', rdp: false, ssh: false, checkedAt: null, activity: null, session: false, latency: null, onlineSince: null }),
+      );
     return s;
   }
 
@@ -125,11 +134,14 @@ export class Knock extends EventEmitter {
   // ---------- status ----------
   start() {
     void this.check();
+    this.scanTimer = setTimeout(() => this.backgroundScan(), SCAN_FIRST_MS);
   }
 
   stop() {
     if (this.timer) clearTimeout(this.timer);
+    if (this.scanTimer) clearTimeout(this.scanTimer);
     this.timer = null;
+    this.scanTimer = null;
   }
 
   private schedule() {
@@ -148,9 +160,14 @@ export class Knock extends EventEmitter {
       const results = await Promise.all(devices.map(async (d) => [d, d.host ? await probe(d.host) : null] as const));
       for (const [d, r] of results) {
         const s = this.stateOf(d.id);
+        const before = s.presence;
         s.presence = !r ? 'unknown' : r.online ? 'online' : 'offline';
+        // Only a computer seen coming up has a known start; one already on when Knock started doesn't.
+        if (s.presence !== 'online') s.onlineSince = null;
+        else if (before === 'offline') s.onlineSince = Date.now();
         s.rdp = !!r?.rdp;
         s.ssh = !!r?.ssh;
+        s.latency = r?.latency ?? null;
         s.checkedAt = Date.now();
         this.follow(d, s);
       }
@@ -179,6 +196,7 @@ export class Knock extends EventEmitter {
     if (done) {
       s.activity = null;
       this.wentOffline.delete(d.id);
+      if (a.kind === 'wake') this.recordBoot(d.id, Date.now() - a.at);
       const words = { wake: 'is awake', shutdown: 'has shut down', restart: 'is back up' } as const;
       this.host.notify(d.name, `${d.name} ${words[a.kind]}.`);
     } else if (age > WATCH_MS) {
@@ -193,6 +211,12 @@ export class Knock extends EventEmitter {
   }
 
   // ---------- actions ----------
+  private recordBoot(id: string, ms: number) {
+    if (!this.store.device(id)) return;
+    this.store.updateDevice(id, { lastBootMs: ms });
+    this.emitDevices();
+  }
+
   private async sendWake(d: Device) {
     const r = await wake(d.mac);
     this.store.updateDevice(d.id, { lastWake: Date.now() });
@@ -264,6 +288,7 @@ export class Knock extends EventEmitter {
         }
         await sleep(2000);
       }
+      this.recordBoot(id, Date.now() - start);
       await sleep(4000); // let the login screen finish starting
       this.host.notify(d.name, `${d.name} is awake. Opening remote desktop…`);
     }
@@ -308,7 +333,36 @@ export class Knock extends EventEmitter {
     }
   }
 
-  discover() {
-    return discover(new Set(this.store.devices().map((d) => d.mac)));
+  // ---------- network scan ----------
+  lastScan(): Scan {
+    return { ...this.scanState, found: this.scanState.found.map((f) => ({ ...f })) };
+  }
+
+  /** Looks around the local network. A scan already running is shared, not started twice. */
+  scan(): Promise<Scan> {
+    if (this.scanning) return this.scanning;
+    this.scanState = { ...this.scanState, scanning: true };
+    this.emit('scan', this.lastScan());
+    const devices = this.store.devices();
+    this.scanning = discover({ macs: new Set(devices.map((d) => d.mac)), hosts: new Set(devices.map((d) => d.host).filter(Boolean)) })
+      .then((found) => {
+        this.scanState = { at: Date.now(), scanning: false, found };
+        return this.lastScan();
+      })
+      .finally(() => {
+        this.scanning = null;
+        this.scanState = { ...this.scanState, scanning: false };
+        this.emit('scan', this.lastScan());
+      });
+    return this.scanning;
+  }
+
+  private backgroundScan() {
+    this.scan().catch((e) => console.warn('Network scan failed:', e instanceof Error ? e.message : e));
+    this.scanTimer = setTimeout(() => this.backgroundScan(), SCAN_EVERY_MS);
+  }
+
+  async discover() {
+    return (await this.scan()).found;
   }
 }

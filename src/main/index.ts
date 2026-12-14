@@ -19,13 +19,13 @@ import {
   shell,
   Tray,
 } from 'electron';
-import electronUpdater from 'electron-updater';
 import { Knock } from './core/knock';
 import { LEGACY_KEY, legacyDevices, legacyPassword } from './core/legacy';
 import { findFreerdp } from './core/rdp';
 import { createKey, publicKeyOf } from './core/ssh';
 import { Store } from './core/store';
 import { UserError } from './core/validate';
+import { startUpdates } from './updater';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DEV = !app.isPackaged;
@@ -84,10 +84,10 @@ async function importLegacy(): Promise<{ imported: number }> {
 // ---------- window ----------
 function createWindow() {
   win = new BrowserWindow({
-    width: 1040,
-    height: 720,
-    minWidth: 720,
-    minHeight: 520,
+    width: 1200,
+    height: 780,
+    minWidth: 780,
+    minHeight: 560,
     show: false,
     title: 'Knock',
     backgroundColor: '#15171b',
@@ -124,7 +124,7 @@ function capture(path: string, cmd?: string) {
       const image = await win!.webContents.capturePage();
       writeFileSync(path, image.toPNG());
       console.log(`captured ${path}`);
-    }, 4500);
+    }, Number(process.env.KNOCK_CAPTURE_DELAY) || 4500);
   });
 }
 
@@ -326,6 +326,7 @@ function ipc() {
   handle('refresh', () => knock.check());
   handle('states', () => knock.states());
   handle('discover', () => knock.discover());
+  handle('lastScan', () => knock.lastScan());
   handle('getSettings', () => knock.store.settings());
   handle('setSettings', (patch: Partial<Settings>) => {
     const allowed: (keyof Settings)[] = ['sshKeyPath', 'freerdpPath', 'launchAtLogin', 'showInMenuBar', 'notifications', 'bootTimeout', 'pollInterval'];
@@ -354,14 +355,6 @@ function ipc() {
   handle('copy', (text: string) => clipboard.writeText(String(text)));
 }
 
-// ---------- updates ----------
-function checkForUpdates() {
-  if (DEV) return;
-  const { autoUpdater } = electronUpdater;
-  autoUpdater.logger = null;
-  autoUpdater.checkForUpdatesAndNotify().catch((e) => console.warn('Update check failed:', e?.message ?? e));
-}
-
 // ---------- start ----------
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
@@ -385,6 +378,7 @@ else {
       updateTray(s);
     });
     knock.on('devices', (d) => send('knock:devices', d));
+    knock.on('scan', (s) => send('knock:scan', s));
 
     // In development the bundle is Electron's own, so set Knock's Dock icon explicitly (packaged builds have it).
     if (DEV && isMac) app.dock?.setIcon(join(HERE, '../../build/icon.png'));
@@ -393,7 +387,14 @@ else {
     createWindow();
     applySettings(store.settings());
     knock.start();
-    checkForUpdates();
+    startUpdates({
+      packaged: !DEV,
+      handle,
+      broadcast: (state) => send('knock:update', state),
+      beforeInstall: () => {
+        quitting = true;
+      },
+    });
 
     app.on('activate', () => showWindow());
   });

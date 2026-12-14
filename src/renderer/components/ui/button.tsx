@@ -11,6 +11,8 @@ export const buttonVariants = cva(
       variant: {
         default: 'bg-surface-2 text-fg border border-line hover:bg-surface-3 hover:border-line-2',
         primary: 'bg-accent-strong text-white border border-accent hover:bg-accent/80',
+        /** The one big next step on a device (Connect, Wake & connect…). */
+        hero: 'bg-brand-b text-[#06121a] font-semibold border border-brand-b hover:bg-brand-b/85',
         ghost: 'text-muted hover:text-fg hover:bg-surface-2',
         outline: 'border border-line text-fg hover:bg-surface-2',
         danger: 'bg-bad/15 text-bad border border-bad/40 hover:bg-bad/25',
@@ -20,6 +22,7 @@ export const buttonVariants = cva(
         sm: 'h-6 px-2 text-xs',
         md: 'h-7 px-2.5 text-[12.5px]',
         lg: 'h-9 px-4 text-sm',
+        xl: 'h-11 px-5 text-[14px] rounded-lg [&_svg]:size-4',
         icon: 'size-7',
         'icon-sm': 'size-6',
       },
