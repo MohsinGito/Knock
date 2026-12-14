@@ -161,9 +161,12 @@ function trayMenu(states: StateMap) {
         return {
           label: `${DOT[s?.presence ?? 'unknown']}  ${d.name} — ${label}`,
           submenu: [
-            s?.session
-              ? { label: 'Disconnect', click: () => act(() => knock.disconnect(d.id)) }
-              : { label: 'Connect', enabled: !busy, click: () => act(() => knock.connect(d.id)) },
+            ...(s?.session
+              ? [
+                  { label: 'Show Remote Desktop', click: () => act(() => knock.showSession(d.id)) },
+                  { label: 'Disconnect', click: () => act(() => knock.disconnect(d.id)) },
+                ]
+              : [{ label: 'Connect', enabled: !busy, click: () => act(() => knock.connect(d.id)) }]),
             { label: 'Wake', enabled: !busy && !online, click: () => act(() => knock.wake(d.id)) },
             { type: 'separator' },
             { label: 'Restart…', enabled: !busy && online && !!d.sshUser, click: () => confirmPower(d.id, d.name, 'restart') },
@@ -319,6 +322,8 @@ function ipc() {
   handle('wakeMac', (mac: string) => knock.wakeMac(mac));
   handle('connect', (id: string) => knock.connect(id));
   handle('disconnect', (id: string) => knock.disconnect(id));
+  handle('showSession', (id: string) => knock.showSession(id));
+  handle('reopenSession', (id: string, fullscreen: unknown) => knock.reopen(id, fullscreen === true));
   handle('power', (id: string, action: unknown) => {
     if (action !== 'shutdown' && action !== 'restart') throw new UserError('Unknown power action.');
     return knock.power(id, action);
@@ -366,6 +371,8 @@ else {
     const store = new Store(DATA, cipher, defaults());
     knock = new Knock(store, {
       logsDir: LOGS,
+      // On macOS each remote desktop runs as its own small app, so the Dock shows the device with Knock's icon.
+      apps: isMac ? { dir: join(DATA, 'remote'), icon: join(RESOURCES, 'remote', 'icon.icns'), bundleId: 'app.knock.desktop' } : null,
       notify,
       screen: () => {
         const d = screen.getPrimaryDisplay();

@@ -3,6 +3,13 @@
 What changed in each version of Knock, newest first. Downloads are on the
 [Releases page](https://github.com/MohsinGito/Knock/releases).
 
+## 1.2.0
+
+- Each open remote desktop gets a tab at the top of Knock. Click it to bring that window to the front, switch it
+  between full screen and a window, or close it.
+- On macOS, remote desktop windows show in the Dock with the computer's name and Knock's icon, instead of "exec".
+- The map spreads computers out more evenly, so names and status lines no longer crowd each other.
+
 ## 1.1.0
 
 - New house map: your network drawn around this computer, with awake computers close in, asleep ones further out,

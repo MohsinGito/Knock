@@ -27,9 +27,9 @@ export function rings(w: number, h: number, pad = { x: 100, y: 88 }) {
 }
 
 const TOP = -Math.PI / 2;
-const TURNS = 48;
+const STEPS = 72;
 /** A node is about this big on screen (tile, name and status): distances are measured in node sizes. */
-const NODE = { w: 190, h: 110 };
+const NODE = { w: 190, h: 130 };
 
 const gap = (a: Point, b: Point) => Math.hypot((a.x - b.x) / NODE.w, (a.y - b.y) / NODE.h);
 
@@ -52,23 +52,21 @@ export function layout(items: MapItem[], w: number, h: number): Record<string, P
     if (!here.length) continue;
     const { rx, ry } = ellipses[ring];
     const at = (angle: number): Point => ({ x: Math.round(cx + rx * Math.cos(angle)), y: Math.round(cy + ry * Math.sin(angle)) });
-    // Evenly spaced around the ring, turned to sit as far as possible from everything already placed.
-    const step = (2 * Math.PI) / here.length;
-    let best = TOP;
-    let bestGap = -1;
-    for (let k = 0; k < TURNS; k++) {
-      const start = TOP + (k * step) / TURNS;
-      const nearest = Math.min(...here.map((_, i) => Math.min(...taken.map((t) => gap(at(start + i * step), t)))));
-      if (nearest > bestGap + 1e-9) {
-        bestGap = nearest;
-        best = start;
+    // One at a time, each at the spot on its ring farthest from everything already placed.
+    for (const item of here) {
+      let best = at(TOP);
+      let bestGap = -1;
+      for (let k = 0; k < STEPS; k++) {
+        const p = at(TOP + (k * 2 * Math.PI) / STEPS);
+        const nearest = Math.min(...taken.map((t) => gap(p, t)));
+        if (nearest > bestGap + 1e-9) {
+          bestGap = nearest;
+          best = p;
+        }
       }
+      taken.push(best);
+      out[item.key] = best;
     }
-    here.forEach((item, i) => {
-      const p = at(best + i * step);
-      taken.push(p);
-      out[item.key] = p;
-    });
   }
   return out;
 }

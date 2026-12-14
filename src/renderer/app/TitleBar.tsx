@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Kbd, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Tooltip } from '@/components/ui/misc';
 import { isMac, knock, modKey, openDialog, setView, useKnock, type View } from '@/lib/knock';
 import { cn, errorText } from '@/lib/utils';
+import { SessionTabs } from './SessionTabs';
 import { UpdateButton } from './UpdateButton';
 
 const VIEWS: { id: View; label: string; icon: typeof MapIcon }[] = [
@@ -45,7 +46,8 @@ export function TitleBar() {
           ))}
         </div>
       ) : null}
-      <div className="flex-1" />
+      <SessionTabs />
+      <div className="min-w-2 flex-1" />
       <Tooltip
         content={
           <>
