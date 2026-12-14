@@ -31,17 +31,25 @@ restart it from the same window, or from the menu bar without opening the app at
 
 ## Features
 
+- **House map.** Your network drawn around this computer: awake computers close in, asleep ones further out, and
+  computers Knock found but you haven't saved on the edge. Pick one and the panel beside the map shows only the buttons
+  that make sense right now (*Wake & connect* when it's asleep, *Connect* when it's awake, *Disconnect* while a session
+  is open) and a checklist of what it's set up for, with a *Set up* button for anything missing. Prefer a list? It's one
+  click away.
 - **Connect in one click.** Knock checks whether the computer is up, wakes it if it isn't, waits for it to boot, and opens
   remote desktop. You see each step on the card: *Waking up… → Waiting for it to boot… → Opening remote desktop…*
-- **Live status.** Every computer shows Online or Offline, plus which services answer (RDP, SSH), refreshed every few seconds.
+- **Live status.** Every computer shows Awake or Asleep, how long it's been up, how quickly it answers, and which services
+  answer (RDP, SSH), refreshed every few seconds. Knock remembers how long each one takes to start.
 - **Shut down and restart** Linux computers over SSH with a dedicated key. A sudoers rule allows those two commands and nothing else.
 - **Menu bar / system tray.** Every device with its status, and Connect, Wake, Restart and Shut Down, without opening the window.
 - **Notifications** when a computer wakes up, finishes shutting down, or is back after a restart.
-- **Find devices.** Scan your network and add a computer without typing its MAC address.
+- **Find devices.** Knock looks around your network in the background and puts new computers on the map, ready to save.
+  It fills in the MAC address when your system or the computer tells it (see below).
 - **Wake any MAC address** with a one-off packet, without saving the device.
 - **Secrets stay on your machine.** RDP passwords are encrypted with the OS keychain (macOS Keychain, Windows DPAPI,
   Linux Secret Service). Nothing is sent anywhere, and there is no account or cloud.
-- **Cross-platform.** macOS, Windows and Linux, with auto-updates from GitHub Releases.
+- **Updates in one click.** When a new version is out, an **Update** button appears at the top right. Click it to
+  download, then **Restart now** (or it installs the next time you quit).
 
 <table>
   <tr>
@@ -129,6 +137,10 @@ flowchart LR
   ports go unanswered, Knock falls back to `ping`.
 - **Remote desktop:** FreeRDP receives its arguments on standard input, so the password never appears in the process list.
   Full screen uses the display's native pixels with matching desktop scaling, plus clipboard, sound and H.264 graphics.
+- **Find devices:** TCP checks on 3389, 22 and 445 at every address on each local /24 (anything that answers is there),
+  plus the ARP table where the system lets apps read it. Where it doesn't (recent macOS), a NetBIOS node status query asks
+  Windows computers for their name and MAC. A computer that answers neither needs its MAC typed in once
+  (`ipconfig /all` on Windows, `ip link` on Linux).
 - **Power:** an SSH session (via [`ssh2`](https://github.com/mscdex/ssh2)) runs `sudo -n systemctl poweroff|reboot`, and
   nothing else. A connection that drops while the computer powers off counts as success.
 
@@ -175,10 +187,11 @@ npm run dist         # installers for the current OS → release/
 
 | Path | What's there |
 | --- | --- |
-| `src/main/index.ts` | Electron main: window, tray, menus, notifications, updates, IPC |
+| `src/main/index.ts` | Electron main: window, tray, menus, notifications, IPC |
+| `src/main/updater.ts` | Update checks against GitHub Releases, the header's Update button and restart |
 | `src/main/core/` | The engine, with no Electron imports: `wol`, `probe`, `rdp`, `ssh`, `discover`, `store`, `knock` (status and connect flow) |
 | `src/preload/` | The typed bridge (`window.knock`), the UI's only access to the system |
-| `src/renderer/` | React 19 + Tailwind v4 + Radix UI: `app/` (shell), `features/` (devices, settings), `components/ui/` (kit) |
+| `src/renderer/` | React 19 + Tailwind v4 + Radix UI: `app/` (shell), `features/` (map, devices, settings), `components/ui/` (kit), `lib/plan.ts` (which buttons a device gets) |
 | `src/shared/types.ts` | Types shared by all three |
 | `test/` | Vitest unit tests for the engine |
 
@@ -187,11 +200,13 @@ electron-updater · ssh2 · Vitest · Biome.
 
 ### Releasing
 
-Push a version tag. GitHub Actions builds macOS, Windows and Linux installers and publishes them to a draft release:
+Raise `version` in `package.json`, add its entry to `CHANGELOG.md`, and merge into `main`. GitHub Actions builds the
+macOS, Windows and Linux installers and publishes the release, which is also the update feed: installed copies show the
+Update button within a few hours (or at their next start). A merge that doesn't raise the version releases nothing.
+**Actions → Release → Run workflow** releases a version you type, by hand.
 
-```bash
-npm version minor && git push --follow-tags
-```
+To try an update without publishing, serve `release/` from `npm run dist` over HTTP and start an installed copy with
+`KNOCK_UPDATE_URL=http://localhost:8080`. `KNOCK_DISABLE_UPDATES=1` turns update checks off.
 
 To sign and notarize the macOS build, add these repository secrets: `MAC_CERT_P12_BASE64` (the Developer ID Application
 certificate exported as `.p12`, base64-encoded), `MAC_CERT_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and

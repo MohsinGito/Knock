@@ -11,6 +11,8 @@ export type Device = {
   /** Open remote desktop full screen (otherwise a window). */
   fullscreen: boolean;
   lastWake: number | null;
+  /** How long the last wake took, from the wake signal to the computer answering (ms). */
+  lastBootMs?: number | null;
   createdAt: number;
 };
 
@@ -39,6 +41,10 @@ export type DeviceState = {
   activity: Activity | null;
   /** A remote desktop window Knock opened to this device is still open. */
   session: boolean;
+  /** Round trip of the last check that got an answer (ms); null when only ping answered or it's down. */
+  latency: number | null;
+  /** When Knock saw it come online (null when it was already on as Knock started). */
+  onlineSince: number | null;
 };
 
 export type StateMap = Record<string, DeviceState>;
@@ -65,7 +71,24 @@ export type Environment = {
   dataDir: string;
 };
 
-export type Discovered = { ip: string; mac: string; hostname: string | null; known: boolean };
+export type Discovered = {
+  ip: string;
+  /** '' when neither the ARP table nor the computer itself told us. */
+  mac: string;
+  hostname: string | null;
+  known: boolean;
+  /** Which services answered: a device with any of these is a computer, the rest are phones, TVs, plugs… */
+  rdp: boolean;
+  ssh: boolean;
+  smb: boolean;
+};
+
+/** The latest look around the local network (Knock scans in the background and on request). */
+export type Scan = { at: number | null; scanning: boolean; found: Discovered[] };
+
+/** Where the app update is. Nothing downloads until the user clicks Update. */
+export type UpdateState =
+  { kind: 'none' } | { kind: 'available'; version: string } | { kind: 'downloading'; version: string; percent: number } | { kind: 'ready'; version: string };
 
 export type WakeResult = { targets: string[]; packets: number };
 
@@ -85,6 +108,8 @@ export type KnockApi = {
   refresh(): Promise<void>;
   states(): Promise<StateMap>;
   discover(): Promise<Discovered[]>;
+  /** The latest scan without starting one. */
+  lastScan(): Promise<Scan>;
   getSettings(): Promise<Settings>;
   setSettings(patch: Partial<Settings>): Promise<Settings>;
   environment(): Promise<Environment>;
@@ -97,4 +122,11 @@ export type KnockApi = {
   onState(fn: (states: StateMap) => void): () => void;
   onDevices(fn: (devices: DeviceView[]) => void): () => void;
   onCommand(fn: (cmd: string, arg?: string) => void): () => void;
+  onScan(fn: (scan: Scan) => void): () => void;
+  updateState(): Promise<UpdateState>;
+  onUpdate(fn: (state: UpdateState) => void): () => void;
+  /** Downloads the update the header offers (only when the user asks). */
+  downloadUpdate(): Promise<void>;
+  /** Quits, installs the downloaded update and opens the new version. */
+  installUpdate(): Promise<void>;
 };

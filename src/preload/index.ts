@@ -31,6 +31,7 @@ const api: KnockApi = {
   refresh: () => call('refresh'),
   states: () => call('states'),
   discover: () => call('discover'),
+  lastScan: () => call('lastScan'),
   getSettings: () => call('getSettings'),
   setSettings: (patch) => call('setSettings', patch),
   environment: () => call('environment'),
@@ -43,6 +44,11 @@ const api: KnockApi = {
   onState: (fn) => on('knock:state', fn),
   onDevices: (fn) => on('knock:devices', fn),
   onCommand: (fn) => on('knock:command', fn),
+  onScan: (fn) => on('knock:scan', fn),
+  updateState: () => call('updateState'),
+  onUpdate: (fn) => on('knock:update', fn),
+  downloadUpdate: () => call('updateDownload'),
+  installUpdate: () => call('updateInstall'),
 };
 
 contextBridge.exposeInMainWorld('knock', api);

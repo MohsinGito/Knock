@@ -38,11 +38,19 @@ export function ping(host: string): Promise<boolean> {
   });
 }
 
-export type Probe = { online: boolean; rdp: boolean; ssh: boolean };
+/** A port check plus how long the answer took. */
+async function timed(host: string, port: number): Promise<{ result: PortResult; ms: number }> {
+  const start = performance.now();
+  const result = await checkPort(host, port);
+  return { result, ms: Math.round(performance.now() - start) };
+}
+
+/** `latency`: the quickest answer (ms) from the ports, or null when only ping answered. */
+export type Probe = { online: boolean; rdp: boolean; ssh: boolean; latency: number | null };
 
 export async function probe(host: string): Promise<Probe> {
-  const [rdp, ssh] = await Promise.all([checkPort(host, RDP_PORT), checkPort(host, SSH_PORT)]);
-  const answered = rdp !== 'down' || ssh !== 'down';
-  const online = answered || (await ping(host));
-  return { online, rdp: rdp === 'open', ssh: ssh === 'open' };
+  const [rdp, ssh] = await Promise.all([timed(host, RDP_PORT), timed(host, SSH_PORT)]);
+  const answers = [rdp, ssh].filter((p) => p.result !== 'down').map((p) => p.ms);
+  const online = answers.length > 0 || (await ping(host));
+  return { online, rdp: rdp.result === 'open', ssh: ssh.result === 'open', latency: answers.length ? Math.min(...answers) : null };
 }

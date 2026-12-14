@@ -3,6 +3,17 @@
 What changed in each version of Knock, newest first. Downloads are on the
 [Releases page](https://github.com/MohsinGito/Knock/releases).
 
+## 1.1.0
+
+- New house map: your network drawn around this computer, with awake computers close in, asleep ones further out,
+  and computers found on your network (but not saved yet) on the edge. Switch to the list any time.
+- The panel beside the map shows only the buttons that make sense right now: Wake & connect when a computer is
+  asleep, Connect when it's awake, Disconnect while a session is open. A checklist shows what each computer is
+  set up for, with a Set up button for anything missing.
+- See how long a computer has been up, how quickly it answers, and how long it took to start last time.
+- Knock now looks for new computers in the background, and finds them on recent macOS too.
+- Updates: when a new version is out, an Update button appears at the top right. Click it, then Restart now.
+
 ## 1.0.0
 
 - Wake the computers on your network with Wake-on-LAN, in one click.
