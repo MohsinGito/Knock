@@ -39,13 +39,16 @@ export type DeviceState = {
   ssh: boolean;
   checkedAt: number | null;
   activity: Activity | null;
-  /** A remote desktop window Knock opened to this device is still open. */
-  session: boolean;
+  /** The remote desktop window Knock opened to this device, while it's open. */
+  session: RemoteSession | null;
   /** Round trip of the last check that got an answer (ms); null when only ping answered or it's down. */
   latency: number | null;
   /** When Knock saw it come online (null when it was already on as Knock started). */
   onlineSince: number | null;
 };
+
+/** An open remote desktop window: since when, and whether it opened full screen. */
+export type RemoteSession = { since: number; fullscreen: boolean };
 
 export type StateMap = Record<string, DeviceState>;
 
@@ -104,6 +107,10 @@ export type KnockApi = {
   wakeMac(mac: string): Promise<WakeResult>;
   connect(id: string): Promise<void>;
   disconnect(id: string): Promise<void>;
+  /** Brings the device's remote desktop window to the front. */
+  showSession(id: string): Promise<void>;
+  /** Reopens the device's remote desktop full screen or in a window. */
+  reopenSession(id: string, fullscreen: boolean): Promise<void>;
   power(id: string, action: 'shutdown' | 'restart'): Promise<void>;
   refresh(): Promise<void>;
   states(): Promise<StateMap>;

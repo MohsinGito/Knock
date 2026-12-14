@@ -4,7 +4,20 @@ import { join } from 'node:path';
 import type { Activity, ActivityKind, Device, DeviceInput, DeviceState, DeviceView, Scan, StateMap } from '@shared/types';
 import { discover } from './discover';
 import { checkPort, probe, RDP_PORT } from './probe';
-import { closeSession, findFreerdp, hasSession, launchFreerdp, launchMstsc, rdpArgs, rdpError, type Screen } from './rdp';
+import {
+  type AppHome,
+  closeSession,
+  deviceApp,
+  findFreerdp,
+  focusSession,
+  launchFreerdp,
+  launchMstsc,
+  rdpArgs,
+  rdpError,
+  removeDeviceApp,
+  type Screen,
+  sessionInfo,
+} from './rdp';
 import { HostKeyMismatch, type PowerAction, power } from './ssh';
 import type { Store } from './store';
 import { normalizeHost, normalizeMac, normalizeName, normalizeUser, UserError } from './validate';
@@ -18,6 +31,8 @@ const SCAN_EVERY_MS = 10 * 60_000; // then a look around the network this often
 
 export type Host = {
   logsDir: string;
+  /** macOS: where each device's remote desktop app is made (see rdp.ts deviceApp). */
+  apps?: AppHome | null;
   screen(): Screen;
   notify(title: string, body: string): void;
 };
@@ -58,7 +73,7 @@ export class Knock extends EventEmitter {
     if (!s)
       this.state.set(
         id,
-        (s = { presence: 'unknown', rdp: false, ssh: false, checkedAt: null, activity: null, session: false, latency: null, onlineSince: null }),
+        (s = { presence: 'unknown', rdp: false, ssh: false, checkedAt: null, activity: null, session: null, latency: null, onlineSince: null }),
       );
     return s;
   }
@@ -122,6 +137,7 @@ export class Knock extends EventEmitter {
   remove(id: string) {
     this.store.removeDevice(id);
     this.state.delete(id);
+    if (this.host.apps) removeDeviceApp(this.host.apps, id);
     this.emitDevices();
     this.emitState();
   }
@@ -296,41 +312,72 @@ export class Knock extends EventEmitter {
     await this.openRemoteDesktop(d);
   }
 
-  private async openRemoteDesktop(d: Device) {
+  /** Opens the device's remote desktop. `fullscreen` overrides the device's setting for this window only. */
+  private async openRemoteDesktop(d: Device, o: { fullscreen?: boolean; quiet?: boolean } = {}) {
+    const fullscreen = o.fullscreen ?? d.fullscreen;
     const password = await this.store.password(d.id);
     if (!password) throw new Error("Knock couldn't read the saved password. Enter it again in Edit.");
     const binary = findFreerdp(this.store.settings().freerdpPath);
     if (!binary) {
       if (process.platform === 'win32') {
-        launchMstsc({ host: d.host, user: d.rdpUser, password, fullscreen: d.fullscreen });
+        launchMstsc({ host: d.host, user: d.rdpUser, password, fullscreen });
         return this.setActivity(d.id, 'connect', 'connected', 'Remote desktop opened', false);
       }
       throw new Error('FreeRDP is not installed. See Settings → Remote desktop.');
     }
-    const args = rdpArgs({ host: d.host, user: d.rdpUser, password, title: d.name, fullscreen: d.fullscreen, screen: this.host.screen() });
-    const session = launchFreerdp({ id: d.id, binary, args, logPath: join(this.host.logsDir, `rdp-${d.id}.log`) });
+    const args = rdpArgs({ host: d.host, user: d.rdpUser, password, title: d.name, fullscreen, screen: this.host.screen() });
+    const app = this.host.apps ? deviceApp(this.host.apps, { id: d.id, name: d.name, binary }) : null;
+    const session = launchFreerdp({
+      id: d.id,
+      binary: app?.binary ?? binary,
+      app: app?.app,
+      fullscreen,
+      args,
+      logPath: join(this.host.logsDir, `rdp-${d.id}.log`),
+    });
     // Most failures (missing library, refused) end the process at once; a wrong password can take a few seconds more.
     const launched = Date.now();
     const early = await Promise.race([session.exited, sleep(3000).then(() => null)]);
     if (early && early.code !== 0 && !early.closed) throw new Error(rdpError(early.log));
     void session.exited.then((r) => {
       const s = this.stateOf(d.id);
-      s.session = hasSession(d.id); // another window may have replaced this one
+      s.session = sessionInfo(d.id); // another window may have replaced this one
       if (r.code !== 0 && !r.closed && Date.now() - launched < 30_000) this.setActivity(d.id, 'connect', 'error', rdpError(r.log), false);
       else this.emitState();
     });
     if (early) return this.clearActivity(d.id); // closed again at once without an error
-    this.stateOf(d.id).session = true;
+    this.stateOf(d.id).session = sessionInfo(d.id);
     this.clearActivity(d.id);
-    this.host.notify(d.name, `Connected to ${d.name}.`);
+    if (!o.quiet) this.host.notify(d.name, `Connected to ${d.name}.`);
   }
 
   /** Closes the remote desktop window Knock opened to this device. */
   disconnect(id: string) {
     if (!closeSession(id)) {
-      this.stateOf(id).session = false;
+      this.stateOf(id).session = null;
       this.emitState();
     }
+  }
+
+  /** Brings the device's remote desktop window to the front. */
+  async showSession(id: string) {
+    const d = this.must(id);
+    if (!sessionInfo(id)) throw new UserError(`${d.name}'s remote desktop isn't open.`);
+    if (!(await focusSession(id))) throw new UserError(`Knock couldn't bring ${d.name}'s window forward. Find it in the Dock or taskbar.`);
+  }
+
+  /**
+   * Reopens an open remote desktop full screen or in a window. FreeRDP can't switch an open window itself (only its
+   * own Ctrl+Alt+Enter can), so Knock reconnects; the computer keeps the signed-in session, so nothing is lost.
+   */
+  reopen(id: string, fullscreen: boolean) {
+    const d = this.must(id);
+    const a = this.stateOf(id).activity;
+    if (a?.busy) return;
+    this.setActivity(id, 'connect', 'opening', fullscreen ? 'Switching to full screen…' : 'Switching to a window…');
+    void this.openRemoteDesktop(d, { fullscreen, quiet: true }).catch((e) =>
+      this.setActivity(id, 'connect', 'error', e instanceof Error ? e.message : String(e), false),
+    );
   }
 
   // ---------- network scan ----------

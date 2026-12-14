@@ -1,10 +1,21 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parseArp } from '../src/main/core/discover';
 import { pingArgs } from '../src/main/core/probe';
-import { closeSession, hasSession, launchFreerdp, rdpArgs, rdpError } from '../src/main/core/rdp';
+import {
+  closeSession,
+  deviceApp,
+  focusCommand,
+  hasSession,
+  infoPlist,
+  launchFreerdp,
+  rdpArgs,
+  rdpError,
+  removeDeviceApp,
+  sessionInfo,
+} from '../src/main/core/rdp';
 import { createKey, explain, fingerprint, publicKeyOf } from '../src/main/core/ssh';
 import { Store } from '../src/main/core/store';
 import { normalizeHost, normalizeMac, normalizeName, normalizeUser } from '../src/main/core/validate';
@@ -93,16 +104,55 @@ describe('remote desktop', () => {
     const fake = join(dir, 'fake-freerdp');
     writeFileSync(fake, `#!/bin/sh\ncat > '${fake}.args'\nexec sleep 30\n`);
     chmodSync(fake, 0o755);
-    const s = launchFreerdp({ id: 'pc', binary: fake, args: ['/v:h', '/p:secret'], logPath: join(dir, 'log') });
+    const s = launchFreerdp({ id: 'pc', binary: fake, args: ['/v:h', '/p:secret'], logPath: join(dir, 'log'), fullscreen: true });
     await new Promise((r) => setTimeout(r, 800));
     expect(hasSession('pc')).toBe(true);
+    expect(sessionInfo('pc')).toMatchObject({ fullscreen: true });
     expect(readFileSync(`${fake}.args`, 'utf8')).toBe('/v:h\n/p:secret\n'); // arguments arrive on stdin
     expect(closeSession('pc')).toBe(true);
     const exit = await s.exited;
     expect(exit.closed).toBe(true);
     expect(hasSession('pc')).toBe(false);
     expect(closeSession('pc')).toBe(false);
+    expect(sessionInfo('pc')).toBeNull();
     rmSync(dir, { recursive: true, force: true });
+  });
+  it('wraps FreeRDP in a per-device app, refreshed when FreeRDP or the name changes', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'knock-'));
+    const bin = join(dir, 'sdl-freerdp');
+    writeFileSync(bin, 'v1');
+    writeFileSync(join(dir, 'icon.icns'), 'icon');
+    const home = { dir: join(dir, 'remote'), icon: join(dir, 'icon.icns'), bundleId: 'app.knock.desktop' };
+    const a = deviceApp(home, { id: 'ab12', name: 'Office: PC', binary: bin })!;
+    expect(a.app).toBe(join(home.dir, 'ab12', 'Office- PC.app'));
+    expect(a.binary).toBe(join(a.app, 'Contents', 'MacOS', 'sdl-freerdp'));
+    expect(readFileSync(a.binary, 'utf8')).toBe('v1');
+    const plist = readFileSync(join(a.app, 'Contents', 'Info.plist'), 'utf8');
+    expect(plist).toContain('<string>app.knock.desktop.remote.ab12</string>');
+    expect(plist).toContain('<key>CFBundleIconFile</key><string>icon</string>');
+    expect(existsSync(join(a.app, 'Contents', 'Resources', 'icon.icns'))).toBe(true);
+
+    writeFileSync(bin, 'v2-upgraded');
+    utimesSync(bin, new Date(), new Date(Date.now() + 5000));
+    expect(readFileSync(deviceApp(home, { id: 'ab12', name: 'Office: PC', binary: bin })!.binary, 'utf8')).toBe('v2-upgraded');
+
+    const renamed = deviceApp(home, { id: 'ab12', name: 'Studio', binary: bin })!;
+    expect(existsSync(renamed.app)).toBe(true);
+    expect(existsSync(a.app)).toBe(false);
+
+    removeDeviceApp(home, 'ab12');
+    expect(existsSync(join(home.dir, 'ab12'))).toBe(false);
+    expect(deviceApp(home, { id: 'x', name: 'X', binary: join(dir, 'missing') })).toBeNull();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  it('escapes names in the app description', () => {
+    expect(infoPlist({ name: 'R&D <lab>', bundleId: 'a.b', executable: 'x', icon: false })).toContain('<string>R&amp;D &lt;lab&gt;</string>');
+  });
+  it('brings windows forward the way each system allows', () => {
+    expect(focusCommand({ pid: 7, app: '/A/PC.app' }, 'darwin')).toEqual(['open', ['-a', '/A/PC.app']]);
+    expect(focusCommand({ pid: 7, app: null }, 'darwin')).toBeNull();
+    expect(focusCommand({ pid: 7, app: null }, 'win32')?.[1].at(-1)).toContain('AppActivate(7)');
+    expect(focusCommand({ pid: 7, app: null }, 'linux')).toEqual(['xdotool', ['search', '--onlyvisible', '--pid', '7', 'windowactivate']]);
   });
   it('explains FreeRDP failures', () => {
     expect(rdpError('[ERROR] ERRCONNECT_LOGON_FAILURE [0x00020014]')).toMatch(/username or password/);

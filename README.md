@@ -26,7 +26,7 @@ straight into its desktop over RDP, sharp at your display's native resolution. W
 restart it from the same window, or from the menu bar without opening the app at all.
 
 <p align="center">
-  <img src="docs/images/screen-main.png" alt="Knock showing three computers, one online" width="860" />
+  <img src="docs/images/screen-main.png" alt="Knock's house map: four computers around this Mac, one awake and selected, with Connect, Restart and Shut down beside it" width="860" />
 </p>
 
 ## Features
@@ -40,6 +40,9 @@ restart it from the same window, or from the menu bar without opening the app at
   remote desktop. You see each step on the card: *Waking up… → Waiting for it to boot… → Opening remote desktop…*
 - **Live status.** Every computer shows Awake or Asleep, how long it's been up, how quickly it answers, and which services
   answer (RDP, SSH), refreshed every few seconds. Knock remembers how long each one takes to start.
+- **A tab for every open remote desktop** at the top of the window. Click one to bring that desktop to the front,
+  switch it between full screen and a window, or close it. On macOS each desktop shows in the Dock under its computer's
+  name with Knock's icon.
 - **Shut down and restart** Linux computers over SSH with a dedicated key. A sudoers rule allows those two commands and nothing else.
 - **Menu bar / system tray.** Every device with its status, and Connect, Wake, Restart and Shut Down, without opening the window.
 - **Notifications** when a computer wakes up, finishes shutting down, or is back after a restart.

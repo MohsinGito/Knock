@@ -28,7 +28,7 @@ const state = (over: Partial<DeviceState> = {}): DeviceState => ({
   ssh: false,
   checkedAt: NOW,
   activity: null,
-  session: false,
+  session: null,
   latency: null,
   onlineSince: null,
   ...over,
@@ -76,7 +76,7 @@ describe('what a device offers', () => {
   });
 
   it('a session is open: Disconnect', () => {
-    const p = planFor(device(), state({ presence: 'online', session: true }), ready, NOW);
+    const p = planFor(device(), state({ presence: 'online', session: { since: NOW, fullscreen: true } }), ready, NOW);
     expect(p.tone).toBe('connected');
     expect(p.primary?.id).toBe('disconnect');
   });
