@@ -1,0 +1,39 @@
+name: Bug report
+description: Something in Knock is broken or acts wrong
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, and what Knock did. A screenshot or the log (Help → Open Logs Folder) helps a lot.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: The computer running Knock
+      options:
+        - Windows
+        - macOS
+        - Linux
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Knock version
+      placeholder: "1.1.0"
+    validations:
+      required: true
+  - type: input
+    id: target
+    attributes:
+      label: The computer you're waking or connecting to, if it matters
+      placeholder: Windows 11, Ubuntu 24.04 with GNOME Remote Desktop…

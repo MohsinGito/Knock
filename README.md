@@ -205,6 +205,11 @@ certificate exported as `.p12`, base64-encoded), `MAC_CERT_PASSWORD`, `APPLE_ID`
 - Scheduled wake and shutdown.
 - A built-in RDP viewer.
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how changes get in, and [SECURITY.md](SECURITY.md) to report a
+security problem privately.
+
 ## License
 
 [MIT](LICENSE) © 2026 Mohsin Iqbal
