@@ -1,7 +1,7 @@
 # Security
 
-Knock stores device passwords and an SSH key on your computer and runs power commands on your other computers, so
-security reports are taken seriously.
+Knock stores device passwords and an SSH key on your computer, runs power commands on your other computers and sends
+files to them, so security reports are taken seriously.
 
 ## Reporting a problem
 
@@ -24,5 +24,7 @@ version.
 - Secrets never leave the machine: RDP passwords are encrypted with the OS keychain (Electron `safeStorage`).
 - The UI is sandboxed with context isolation and a strict CSP; it reaches the system only through `src/preload`.
 - SSH runs exactly two commands (`systemctl poweroff`, `systemctl reboot`), and the recommended sudoers rule allows only those.
+- Sending files uses SFTP on the same key, as the computer's own user (never sudo). That means the key can read and
+  write whatever that user can: keep it to computers you trust, and protect this computer's account like the key it is.
 - SSH host keys are pinned on first use; a changed key blocks the connection.
 - FreeRDP gets the password on stdin, not on the command line.

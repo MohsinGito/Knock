@@ -2,8 +2,9 @@
 // further out) and computers found on the network on the edge. Click one to see it in the inspector.
 import { isComputer } from '@shared/net';
 import type { DeviceState, DeviceView, Discovered } from '@shared/types';
-import { Laptop, Loader2, Monitor, Plus, Server } from 'lucide-react';
+import { ArrowUpFromLine, Laptop, Loader2, Monitor, Plus, Server } from 'lucide-react';
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { DropVeil, useFileDrop } from '@/features/transfer/drop';
 import { isMac, openDialog, select, useKnock } from '@/lib/knock';
 import { layout, type MapItem, type Ring, rings } from '@/lib/layout';
 import { kindOf, planFor, type Tone } from '@/lib/plan';
@@ -263,8 +264,11 @@ function Legend({ className, children }: { className: string; children: ReactNod
 function MapNode({ x, y, node: n, selected, onSelect }: { x: number; y: number; node: Node; selected: boolean; onSelect(): void }) {
   const found = n.tone === 'found';
   const top = y - (found ? TILE_HALF - 6 : TILE_HALF);
+  // Drop files on a saved computer to send them to it.
+  const drop = useFileDrop(n.device);
+  const sending = useKnock((s) => !!n.device && s.transfers.some((t) => t.deviceId === n.device!.id && t.status === 'sending'));
   return (
-    <div className="absolute flex w-[180px] -translate-x-1/2 flex-col items-center" style={{ left: x, top }}>
+    <div {...drop.props} className="absolute flex w-[180px] -translate-x-1/2 flex-col items-center" style={{ left: x, top }}>
       <button
         type="button"
         aria-pressed={selected}
@@ -277,9 +281,16 @@ function MapNode({ x, y, node: n, selected, onSelect }: { x: number; y: number; 
             'grid size-14 place-items-center rounded-2xl border-2 bg-surface transition-[box-shadow,transform] group-hover:-translate-y-0.5',
             TILE[n.tone],
             selected && 'ring-4 ring-brand-b/25 ring-offset-0',
+            'relative',
           )}
         >
           {found ? <Plus className="size-5" aria-hidden /> : <KindIcon name={n.name} className="size-6" />}
+          <DropVeil show={drop.over} name={n.name} compact />
+          {sending && !drop.over ? (
+            <span className="absolute -right-1.5 -bottom-1.5 grid size-5 place-items-center rounded-full border border-brand-b bg-bg text-brand-b" aria-hidden>
+              <ArrowUpFromLine className="size-3" />
+            </span>
+          ) : null}
         </span>
         <span className={cn('max-w-full truncate text-[13px] font-semibold', found && 'font-mono text-[12px] font-medium text-muted')}>{n.name}</span>
         <span className={cn('max-w-full truncate text-[11.5px]', found ? 'text-faint' : SUB[n.tone as Tone])}>{n.sub}</span>

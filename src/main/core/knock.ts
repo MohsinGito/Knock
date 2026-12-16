@@ -1,9 +1,11 @@
 // Knock's engine: devices, live status, and the wake → boot → remote desktop flow. Electron-free, so it's testable.
+import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { join } from 'node:path';
-import type { Activity, ActivityKind, Device, DeviceInput, DeviceState, DeviceView, Scan, StateMap } from '@shared/types';
+import { basename, join } from 'node:path';
+import { bytes, count } from '@shared/format';
+import type { Activity, ActivityKind, Device, DeviceInput, DeviceState, DeviceView, Measure, Scan, StateMap, Transfer } from '@shared/types';
 import { discover } from './discover';
-import { checkPort, probe, RDP_PORT } from './probe';
+import { checkPort, probe, RDP_PORT, SSH_PORT } from './probe';
 import {
   type AppHome,
   closeSession,
@@ -18,16 +20,21 @@ import {
   type Screen,
   sessionInfo,
 } from './rdp';
-import { HostKeyMismatch, type PowerAction, power } from './ssh';
+import { HostKeyMismatch, type PowerAction, power, type Target } from './ssh';
 import type { Store } from './store';
+import { connectRemote, normalizeDest, planOf, type Remote, Stopped, send } from './transfer';
 import { normalizeHost, normalizeMac, normalizeName, normalizeUser, UserError } from './validate';
 import { wake } from './wol';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const WATCH_MS = 180_000; // how long a wake / shutdown / restart is followed before giving up
 const ERROR_MS = 60_000; // how long a failure stays on the card
+const RDP_GRACE_AWAKE_MS = 15_000; // already on when Connect was pressed: remote desktop should answer soon
+const RDP_GRACE_BOOTED_MS = 90_000; // just booted: services can lag the network by a minute or so
 const SCAN_FIRST_MS = 4_000; // the first background scan, once startup has settled
 const SCAN_EVERY_MS = 10 * 60_000; // then a look around the network this often
+const TRANSFER_TICK_MS = 250; // how often transfer progress goes to the UI
+export const DEFAULT_SEND_DIR = '~/Desktop';
 
 export type Host = {
   logsDir: string;
@@ -37,6 +44,9 @@ export type Host = {
   notify(title: string, body: string): void;
 };
 
+/** A transfer and what runs it. `stop` says why an abort happened. */
+type Job = { view: Transfer; paths: string[]; abort: AbortController | null; stop: 'pause' | 'cancel' | null; lastSent: number; lastAt: number };
+
 export class Knock extends EventEmitter {
   private state = new Map<string, DeviceState>();
   private timer: NodeJS.Timeout | null = null;
@@ -45,6 +55,8 @@ export class Knock extends EventEmitter {
   private scanState: Scan = { at: null, scanning: false, found: [] };
   private scanning: Promise<Scan> | null = null;
   private scanTimer: NodeJS.Timeout | null = null;
+  private jobs = new Map<string, Job>();
+  private transferTimer: NodeJS.Timeout | null = null;
 
   constructor(
     readonly store: Store,
@@ -154,6 +166,7 @@ export class Knock extends EventEmitter {
   }
 
   stop() {
+    for (const j of this.jobs.values()) j.abort?.abort();
     if (this.timer) clearTimeout(this.timer);
     if (this.scanTimer) clearTimeout(this.scanTimer);
     this.timer = null;
@@ -290,21 +303,37 @@ export class Knock extends EventEmitter {
   private async connectFlow(d: Device) {
     const id = d.id;
     const { bootTimeout } = this.store.settings();
-    if ((await checkPort(d.host, RDP_PORT, 1500)) !== 'open') {
-      this.setActivity(id, 'connect', 'waking', 'Waking up…');
-      await this.sendWake(d);
+    const first = await checkPort(d.host, RDP_PORT, 1500);
+    if (first !== 'open') {
+      // Already up (it refuses RDP or answers SSH)? Then waking won't help: only give remote desktop a moment to start.
+      const alreadyUp = first === 'refused' || (await checkPort(d.host, SSH_PORT, 1500)) === 'open';
       const start = Date.now();
+      let upSince = alreadyUp ? start : 0;
       let lastPacket = start;
-      this.setActivity(id, 'connect', 'booting', 'Waiting for it to boot…');
-      while ((await checkPort(d.host, RDP_PORT, 1500)) !== 'open') {
+      if (alreadyUp) {
+        this.setActivity(id, 'connect', 'booting', 'Waiting for remote desktop…');
+      } else {
+        this.setActivity(id, 'connect', 'waking', 'Waking up…');
+        await this.sendWake(d);
+        this.setActivity(id, 'connect', 'booting', 'Waiting for it to boot…');
+      }
+      for (;;) {
+        const rdp = await checkPort(d.host, RDP_PORT, 1500);
+        if (rdp === 'open') break;
+        if (!upSince && (rdp === 'refused' || (await checkPort(d.host, SSH_PORT, 1500)) === 'open')) upSince = Date.now();
+        if (upSince && Date.now() - upSince > (alreadyUp ? RDP_GRACE_AWAKE_MS : RDP_GRACE_BOOTED_MS)) {
+          throw new Error(
+            `${d.name} is on, but remote desktop isn't answering on port ${RDP_PORT}. Turn on remote desktop on it (Ubuntu: Settings → System → Remote Desktop, or install xrdp).`,
+          );
+        }
         if (Date.now() - start > bootTimeout * 1000) throw new Error(`It didn't come online within ${Math.round(bootTimeout / 60)} minutes.`);
-        if (Date.now() - lastPacket > 30_000) {
+        if (!upSince && Date.now() - lastPacket > 30_000) {
           await wake(d.mac); // resend in case the first was missed
           lastPacket = Date.now();
         }
         await sleep(2000);
       }
-      this.recordBoot(id, Date.now() - start);
+      if (!alreadyUp) this.recordBoot(id, Date.now() - start);
       await sleep(4000); // let the login screen finish starting
       this.host.notify(d.name, `${d.name} is awake. Opening remote desktop…`);
     }
@@ -378,6 +407,185 @@ export class Knock extends EventEmitter {
     void this.openRemoteDesktop(d, { fullscreen, quiet: true }).catch((e) =>
       this.setActivity(id, 'connect', 'error', e instanceof Error ? e.message : String(e), false),
     );
+  }
+
+  // ---------- file transfer ----------
+  /** The SSH connection details for a device, pinning its host key on first use. */
+  private target(d: Device): Target {
+    return {
+      host: d.host,
+      user: d.sshUser,
+      keyPath: this.store.settings().sshKeyPath,
+      knownFingerprint: this.store.hostKey(d.id),
+      onNewHostKey: (fp) => {
+        this.store.setHostKey(d.id, fp);
+        this.emitDevices();
+      },
+    };
+  }
+
+  transfers(): Transfer[] {
+    return [...this.jobs.values()].map((j) => ({ ...j.view }));
+  }
+
+  /** Adds up what was dropped, for the send dialog. */
+  async measure(paths: string[]): Promise<Measure> {
+    const plan = await planOf(paths);
+    const items = paths.map((path) => {
+      const name = basename(path);
+      const folder = plan.dirs.includes(name);
+      const size = plan.files.filter((f) => f.rel === name || f.rel.startsWith(`${name}/`)).reduce((n, f) => n + f.size, 0);
+      return { path, folder, bytes: size };
+    });
+    return { files: plan.files.length, folders: plan.dirs.length, bytes: plan.bytes, items };
+  }
+
+  /** Queues files and folders for a device and remembers the folder for next time. */
+  send(id: string, paths: string[], destInput: string): Transfer {
+    const d = this.must(id);
+    if (!d.host || !d.sshUser) throw new UserError('Set the address and SSH user first (Edit → Shutdown & restart).');
+    if (!paths.length) throw new UserError('Choose something to send.');
+    if (this.stateOf(id).presence === 'offline') throw new UserError(`${d.name} is offline. Wake it first.`);
+    const dest = normalizeDest(destInput);
+    if (dest !== (d.sendDir ?? DEFAULT_SEND_DIR)) {
+      this.store.updateDevice(id, { sendDir: dest });
+      this.emitDevices();
+    }
+    const first = basename(paths[0]) || 'files';
+    const view: Transfer = {
+      id: randomUUID().slice(0, 8),
+      deviceId: id,
+      deviceName: d.name,
+      label: paths.length > 1 ? `${first} and ${paths.length - 1} more` : first,
+      dest,
+      target: null,
+      status: 'queued',
+      error: null,
+      files: 0,
+      filesDone: 0,
+      skipped: 0,
+      bytes: 0,
+      bytesDone: 0,
+      speed: 0,
+      current: null,
+      createdAt: Date.now(),
+      endedAt: null,
+    };
+    this.jobs.set(view.id, { view, paths: [...paths], abort: null, stop: null, lastSent: 0, lastAt: 0 });
+    this.pump();
+    this.emitTransfers();
+    return { ...view };
+  }
+
+  pauseTransfer(id: string) {
+    const j = this.jobs.get(id);
+    if (!j) return;
+    if (j.abort) {
+      j.stop = 'pause';
+      j.abort.abort();
+    } else if (j.view.status === 'queued') this.finishJob(j, 'paused');
+  }
+
+  /** Picks up where it stopped: what's there is skipped and the half-sent file continues. */
+  resumeTransfer(id: string) {
+    const j = this.jobs.get(id);
+    if (!j || j.abort || !['paused', 'failed', 'canceled'].includes(j.view.status)) return;
+    Object.assign(j.view, { status: 'queued', error: null, endedAt: null, speed: 0 });
+    this.pump();
+    this.emitTransfers();
+  }
+
+  cancelTransfer(id: string) {
+    const j = this.jobs.get(id);
+    if (!j) return;
+    if (j.abort) {
+      j.stop = 'cancel';
+      j.abort.abort();
+    } else if (j.view.status === 'queued' || j.view.status === 'paused') this.finishJob(j, 'canceled');
+  }
+
+  clearTransfers() {
+    for (const [id, j] of this.jobs) if (['done', 'failed', 'canceled'].includes(j.view.status)) this.jobs.delete(id);
+    this.emitTransfers();
+  }
+
+  /** Starts the next queued transfer on each device that isn't sending already. */
+  private pump() {
+    const busy = new Set([...this.jobs.values()].filter((j) => j.abort).map((j) => j.view.deviceId));
+    for (const j of this.jobs.values()) {
+      if (j.view.status !== 'queued' || busy.has(j.view.deviceId)) continue;
+      busy.add(j.view.deviceId);
+      void this.runJob(j);
+    }
+  }
+
+  private finishJob(j: Job, status: Transfer['status'], error: string | null = null) {
+    Object.assign(j.view, { status, error, speed: 0, current: null, endedAt: Date.now() });
+    j.abort = null;
+    j.stop = null;
+    this.emitTransfers();
+    this.pump();
+  }
+
+  private async runJob(j: Job) {
+    const v = j.view;
+    const abort = new AbortController();
+    Object.assign(j, { abort, stop: null, lastSent: 0, lastAt: Date.now() });
+    Object.assign(v, { status: 'comparing', error: null, speed: 0 });
+    this.emitTransfers();
+    let remote: Remote | null = null;
+    try {
+      const d = this.must(v.deviceId);
+      const plan = await planOf(j.paths);
+      Object.assign(v, { files: plan.files.length, bytes: plan.bytes });
+      remote = await connectRemote(this.target(d));
+      if (abort.signal.aborted) throw new Stopped();
+      const p = await send({
+        remote,
+        plan,
+        dest: v.dest,
+        signal: abort.signal,
+        onProgress: (p) => {
+          Object.assign(v, { target: p.target, status: p.phase, filesDone: p.filesDone, skipped: p.skipped, bytesDone: p.bytesDone, current: p.current });
+          this.tickSpeed(j, p.sent);
+          this.emitTransfersSoon();
+        },
+      });
+      this.finishJob(j, 'done');
+      const sent = p.filesDone - p.skipped;
+      const what = sent ? `${count(sent, 'file')} (${bytes(p.sent)})` : 'Everything was already there';
+      this.host.notify(d.name, sent ? `Sent ${what} to ${d.name}.` : `${what} on ${d.name}.`);
+    } catch (e) {
+      if (j.stop || e instanceof Stopped) this.finishJob(j, j.stop === 'cancel' ? 'canceled' : 'paused');
+      else {
+        const message = e instanceof HostKeyMismatch || e instanceof Error ? e.message : String(e);
+        this.finishJob(j, 'failed', message);
+        this.host.notify(v.deviceName, `Sending ${v.label} failed: ${message}`);
+      }
+    } finally {
+      remote?.end();
+    }
+  }
+
+  /** Smoothed bytes a second, from what crossed the network since the last look. */
+  private tickSpeed(j: Job, sent: number) {
+    const now = Date.now();
+    const dt = now - j.lastAt;
+    if (dt < 500) return;
+    const rate = ((sent - j.lastSent) * 1000) / dt;
+    j.view.speed = j.view.speed ? j.view.speed * 0.6 + rate * 0.4 : rate;
+    j.lastSent = sent;
+    j.lastAt = now;
+  }
+
+  private emitTransfers() {
+    if (this.transferTimer) clearTimeout(this.transferTimer);
+    this.transferTimer = null;
+    this.emit('transfers', this.transfers());
+  }
+
+  private emitTransfersSoon() {
+    this.transferTimer ??= setTimeout(() => this.emitTransfers(), TRANSFER_TICK_MS);
   }
 
   // ---------- network scan ----------

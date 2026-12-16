@@ -5,6 +5,7 @@ import { Loader2, Maximize2, Minimize2, Monitor, X } from 'lucide-react';
 import { useMemo } from 'react';
 import { toast } from 'sonner';
 import { Tooltip } from '@/components/ui/misc';
+import { DropVeil, useFileDrop } from '@/features/transfer/drop';
 import { knock, useKnock } from '@/lib/knock';
 import { errorText } from '@/lib/utils';
 
@@ -38,12 +39,16 @@ export function SessionTabs() {
 
 function SessionTab({ device: d, session, busy }: Open) {
   const full = session.fullscreen;
+  // Drop files on the tab to send them to that computer.
+  const drop = useFileDrop(d);
   return (
     <div
+      {...drop.props}
       role="group"
       aria-label={d.name}
-      className="flex h-7 max-w-[200px] shrink-0 items-center rounded-md border border-line bg-surface pr-0.5 text-[12px] hover:border-line-2"
+      className="relative flex h-7 max-w-[200px] shrink-0 items-center rounded-md border border-line bg-surface pr-0.5 text-[12px] hover:border-line-2"
     >
+      <DropVeil show={drop.over} name={d.name} compact />
       <Tooltip content={`Show ${d.name}'s remote desktop`}>
         <button
           type="button"

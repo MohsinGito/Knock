@@ -44,6 +44,11 @@ restart it from the same window, or from the menu bar without opening the app at
   switch it between full screen and a window, or close it. On macOS each desktop shows in the Dock under its computer's
   name with Knock's icon.
 - **Shut down and restart** Linux computers over SSH with a dedicated key. A sudoers rule allows those two commands and nothing else.
+- **Send files and folders.** Drop them on a computer (its card, its place on the map, the panel beside the map, or its
+  remote desktop tab) and pick the folder they go into. A panel above the status bar shows each transfer's progress,
+  speed and time left, with pause, resume and cancel. Files already there unchanged are skipped, and a transfer that
+  stops picks up where it left off, so sending a big folder again only sends what changed. It works with any computer
+  that has SSH (Linux, macOS with Remote Login, Windows with OpenSSH Server) and uses the same key as shutdown.
 - **Menu bar / system tray.** Every device with its status, and Connect, Wake, Restart and Shut Down, without opening the window.
 - **Notifications** when a computer wakes up, finishes shutting down, or is back after a restart.
 - **Find devices.** Knock looks around your network in the background and puts new computers on the map, ready to save.
@@ -120,6 +125,8 @@ Open **Edit → Shutdown & restart**. Knock shows three commands with copy butto
 Then enter the SSH username (`whoami` on that computer). The first connection pins the computer's SSH identity, and
 Knock refuses to connect if that identity changes.
 
+Steps 1 and 2 are also all that **sending files** needs; the sudoers rule is only for shutdown and restart.
+
 ## How it works
 
 ```mermaid
@@ -145,7 +152,12 @@ flowchart LR
   Windows computers for their name and MAC. A computer that answers neither needs its MAC typed in once
   (`ipconfig /all` on Windows, `ip link` on Linux).
 - **Power:** an SSH session (via [`ssh2`](https://github.com/mscdex/ssh2)) runs `sudo -n systemctl poweroff|reboot`, and
-  nothing else. A connection that drops while the computer powers off counts as success.
+  no other command. A connection that drops while the computer powers off counts as success.
+- **Sending files:** SFTP over the same SSH connection: no extra server, port or password. Knock compares size and
+  modification time to skip what's already there, checks the computer has the space, then writes each file to a hidden
+  `.name.<tag>.knockpart` beside its place and renames it when complete, so a half-sent file never looks finished. The
+  tag comes from the file's size and time, so an interrupted file resumes only into the same version of it. Several
+  files go at once, each with many writes in flight, which keeps the network busy; on a home network it matches `scp`.
 
 ## Privacy & security
 
@@ -192,10 +204,10 @@ npm run dist         # installers for the current OS → release/
 | --- | --- |
 | `src/main/index.ts` | Electron main: window, tray, menus, notifications, IPC |
 | `src/main/updater.ts` | Update checks against GitHub Releases, the header's Update button and restart |
-| `src/main/core/` | The engine, with no Electron imports: `wol`, `probe`, `rdp`, `ssh`, `discover`, `store`, `knock` (status and connect flow) |
+| `src/main/core/` | The engine, with no Electron imports: `wol`, `probe`, `rdp`, `ssh`, `transfer` (sending files over SFTP), `discover`, `store`, `knock` (status, connect flow and the transfer queue) |
 | `src/preload/` | The typed bridge (`window.knock`), the UI's only access to the system |
-| `src/renderer/` | React 19 + Tailwind v4 + Radix UI: `app/` (shell), `features/` (map, devices, settings), `components/ui/` (kit), `lib/plan.ts` (which buttons a device gets) |
-| `src/shared/types.ts` | Types shared by all three |
+| `src/renderer/` | React 19 + Tailwind v4 + Radix UI: `app/` (shell), `features/` (map, devices, transfer, settings), `components/ui/` (kit), `lib/plan.ts` (which buttons a device gets) |
+| `src/shared/` | Types and formatting shared by all three |
 | `test/` | Vitest unit tests for the engine |
 
 **Stack:** Electron · TypeScript · React 19 · Tailwind CSS v4 · Radix UI · Zustand · electron-vite · electron-builder ·
@@ -220,6 +232,8 @@ certificate exported as `.p12`, base64-encoded), `MAC_CERT_PASSWORD`, `APPLE_ID`
 - **Away from home:** a small always-on relay (Raspberry Pi, NAS) reachable over Tailscale/WireGuard, so Knock can
   wake computers when you're not on the same network.
 - Windows shutdown/restart over SSH (OpenSSH Server ships with Windows).
+- Getting files back from a computer, with a browser for its folders.
+- An optional Knock helper on each computer for faster transfers on multi-gigabit networks, falling back to SFTP.
 - Scheduled wake and shutdown.
 - A built-in RDP viewer.
 
