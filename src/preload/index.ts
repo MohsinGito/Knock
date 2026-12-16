@@ -1,6 +1,6 @@
 // The only bridge between the UI and the main process. The page gets these functions and nothing else.
 import type { KnockApi } from '@shared/types';
-import { contextBridge, type IpcRendererEvent, ipcRenderer } from 'electron';
+import { contextBridge, type IpcRendererEvent, ipcRenderer, webUtils } from 'electron';
 
 type Reply<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -43,6 +43,16 @@ const api: KnockApi = {
   openLogs: () => call('openLogs'),
   openExternal: (url) => call('openExternal', url),
   copy: (text) => call('copy', text),
+  pathForFile: (file) => webUtils.getPathForFile(file),
+  pickToSend: (folder) => call('pickToSend', folder),
+  measure: (paths) => call('measure', paths),
+  send: (id, paths, dest) => call('send', id, paths, dest),
+  transfers: () => call('transfers'),
+  pauseTransfer: (id) => call('pauseTransfer', id),
+  resumeTransfer: (id) => call('resumeTransfer', id),
+  cancelTransfer: (id) => call('cancelTransfer', id),
+  clearTransfers: () => call('clearTransfers'),
+  onTransfers: (fn) => on('knock:transfers', fn),
   onState: (fn) => on('knock:state', fn),
   onDevices: (fn) => on('knock:devices', fn),
   onCommand: (fn) => on('knock:command', fn),

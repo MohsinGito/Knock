@@ -9,7 +9,9 @@ import { WakeMacDialog } from '@/features/devices/WakeMacDialog';
 import { HouseMap } from '@/features/map/HouseMap';
 import { Inspector } from '@/features/map/Inspector';
 import { SettingsDialog } from '@/features/settings/SettingsDialog';
-import { knock, openDialog, useKnock } from '@/lib/knock';
+import { SendDialog } from '@/features/transfer/SendDialog';
+import { TransfersPanel } from '@/features/transfer/Transfers';
+import { knock, openDialog, openSend, useKnock } from '@/lib/knock';
 import { StatusBar } from './StatusBar';
 import { TitleBar } from './TitleBar';
 
@@ -24,6 +26,7 @@ function useCommands() {
         } else if (cmd === 'discover') openDialog({ kind: 'discover' });
         else if (cmd === 'wake-mac') openDialog({ kind: 'wake-mac' });
         else if (cmd === 'settings') openDialog({ kind: 'settings' });
+        else if (cmd === 'send' && arg) openSend(arg);
       }),
     [],
   );
@@ -57,6 +60,8 @@ export function App() {
       <DiscoverDialog />
       <WakeMacDialog />
       <SettingsDialog />
+      <SendDialog />
+      <TransfersPanel />
       <ConfirmHost />
       <Toaster
         theme="dark"

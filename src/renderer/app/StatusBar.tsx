@@ -1,6 +1,7 @@
 import type { Environment } from '@shared/types';
 import { AlertTriangle, CircleCheck, KeyRound, Monitor } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { TransfersButton } from '@/features/transfer/Transfers';
 import { knock, openDialog, useKnock } from '@/lib/knock';
 
 /** Facts about this computer (FreeRDP, SSH key, version). Re-read whenever `key` changes. */
@@ -29,6 +30,7 @@ export function StatusBar() {
         {devices.length ? `${online} of ${devices.length} online` : 'No devices'}
       </span>
       <div className="flex-1" />
+      <TransfersButton className={item} />
       {env && !env.freerdp && env.platform !== 'win32' ? (
         <button type="button" className={`${button} text-warn`} onClick={() => openDialog({ kind: 'settings' })}>
           <AlertTriangle className="size-3" />

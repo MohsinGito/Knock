@@ -1,10 +1,12 @@
 import type { DeviceView } from '@shared/types';
-import { Copy, MonitorPlay, MoreHorizontal, Pencil, Power, RotateCcw, Trash2, Unplug, Wrench, Zap } from 'lucide-react';
+import { Copy, MonitorPlay, MoreHorizontal, Pencil, Power, RotateCcw, Trash2, Unplug, Upload, Wrench, Zap } from 'lucide-react';
 import type { ComponentType } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Spinner, Tooltip } from '@/components/ui/misc';
-import { openDialog, useKnock } from '@/lib/knock';
+import { DropVeil, useFileDrop } from '@/features/transfer/drop';
+import { DeviceTransfer } from '@/features/transfer/Transfers';
+import { openDialog, openSend, useKnock } from '@/lib/knock';
 import { type Action, type ActionId, planFor, type Tone } from '@/lib/plan';
 import { useNow } from '@/lib/useNow';
 import { ago, cn } from '@/lib/utils';
@@ -36,6 +38,7 @@ export function DeviceCard({ device: d }: { device: DeviceView }) {
   const plan = planFor(d, state, local, now);
   const { pending, act, remove, copy } = useDeviceActions(d);
   const online = state?.presence === 'online';
+  const drop = useFileDrop(d);
 
   const secondary = (a: Action) => {
     const Icon = ICON[a.id] ?? Wrench;
@@ -67,8 +70,13 @@ export function DeviceCard({ device: d }: { device: DeviceView }) {
 
   return (
     <article
-      className={cn('flex items-center gap-4 rounded-lg border border-line bg-surface px-4 py-3.5 transition-colors', online && 'glow-online border-line-2')}
+      {...drop.props}
+      className={cn(
+        'relative flex items-center gap-4 rounded-lg border border-line bg-surface px-4 py-3.5 transition-colors',
+        online && 'glow-online border-line-2',
+      )}
     >
+      <DropVeil show={drop.over} name={d.name} />
       <span className={`dot dot-${DOT[plan.tone]}`} aria-hidden />
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
@@ -83,6 +91,7 @@ export function DeviceCard({ device: d }: { device: DeviceView }) {
           {plan.error ?? plan.status}
           {plan.tone === 'offline' || plan.error ? null : <span className="text-faint"> · last woken {ago(d.lastWake, now)}</span>}
         </div>
+        <DeviceTransfer id={d.id} className="mt-1" />
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5">
@@ -112,6 +121,11 @@ export function DeviceCard({ device: d }: { device: DeviceView }) {
             </Button>
           </MenuTrigger>
           <MenuContent align="end">
+            <MenuItem onSelect={() => openSend(d.id)}>
+              <Upload />
+              Send files…
+            </MenuItem>
+            <MenuSeparator />
             <MenuItem onSelect={() => openDialog({ kind: 'edit', id: d.id })}>
               <Pencil />
               Edit…

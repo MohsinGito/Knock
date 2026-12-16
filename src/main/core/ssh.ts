@@ -1,8 +1,8 @@
-// Shut down / restart over SSH, with Knock's own key and trust-on-first-use host keys.
+// SSH with Knock's own key and trust-on-first-use host keys: shut down / restart, and the connection file transfer uses.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import ssh2 from 'ssh2';
+import ssh2, { type ConnectConfig, type Client as SshClient } from 'ssh2';
 
 const { Client, utils } = ssh2; // CommonJS package
 
@@ -46,14 +46,59 @@ export function explain(err: string): string {
 
 export class HostKeyMismatch extends Error {}
 
-type Options = {
+/** How to reach a device over SSH: Knock's key, and the host key pinned on first use. */
+export type Target = {
   host: string;
   user: string;
   keyPath: string;
-  action: PowerAction;
   knownFingerprint?: string;
   onNewHostKey: (fp: string) => void;
 };
+
+type Options = Target & { action: PowerAction };
+
+const mismatchText = (fp: string) => `The device's SSH identity changed (now ${fp}). If you reinstalled it, use "Forget SSH identity" in Edit.`;
+
+/** ssh2 connect options for a target. `onMismatch` hears a changed host key (the connection is then refused). */
+function connectConfig(t: Target, onMismatch: (message: string) => void): ConnectConfig {
+  return {
+    host: t.host,
+    port: 22,
+    username: t.user,
+    privateKey: readFileSync(t.keyPath),
+    readyTimeout: 8000,
+    keepaliveInterval: 10_000,
+    hostVerifier: (key: Buffer) => {
+      const fp = fingerprint(key);
+      if (!t.knownFingerprint) {
+        t.onNewHostKey(fp);
+        return true;
+      }
+      if (fp === t.knownFingerprint) return true;
+      onMismatch(mismatchText(fp));
+      return false;
+    },
+  };
+}
+
+/** Opens an SSH connection (end it when done), or fails with a sentence that says what to do (HostKeyMismatch for a changed identity). */
+export function sshConnect(t: Target): Promise<SshClient> {
+  if (!existsSync(t.keyPath)) return Promise.reject(new Error(`No SSH key at ${t.keyPath}. Create one in Settings.`));
+  return new Promise((ok, bad) => {
+    const conn = new Client();
+    let mismatch: string | null = null;
+    const fail = (e: Error) => bad(mismatch ? new HostKeyMismatch(mismatch) : new Error(explain(e.message)));
+    conn
+      .once('ready', () => {
+        conn.off('error', fail);
+        // A later failure surfaces through the caller's requests and 'close'; an unheard 'error' would crash Knock.
+        conn.on('error', () => {});
+        ok(conn);
+      })
+      .once('error', fail)
+      .connect(connectConfig(t, (m) => (mismatch = m)));
+  });
+}
 
 /** Runs the power command. Resolves when it ran (a dropped connection while powering off counts as success). */
 export function power({ host, user, keyPath, action, knownFingerprint, onNewHostKey }: Options): Promise<void> {
@@ -91,22 +136,6 @@ export function power({ host, user, keyPath, action, knownFingerprint, onNewHost
       .on('close', () => {
         if (started && !settled) finish();
       })
-      .connect({
-        host,
-        port: 22,
-        username: user,
-        privateKey: readFileSync(keyPath),
-        readyTimeout: 8000,
-        hostVerifier: (key: Buffer) => {
-          const fp = fingerprint(key);
-          if (!knownFingerprint) {
-            onNewHostKey(fp);
-            return true;
-          }
-          if (fp === knownFingerprint) return true;
-          mismatch = `The device's SSH identity changed (now ${fp}). If you reinstalled it, use "Forget SSH identity" in Edit.`;
-          return false;
-        },
-      });
+      .connect(connectConfig({ host, user, keyPath, knownFingerprint, onNewHostKey }, (m) => (mismatch = m)));
   });
 }

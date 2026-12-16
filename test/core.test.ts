@@ -105,7 +105,9 @@ describe('remote desktop', () => {
     writeFileSync(fake, `#!/bin/sh\ncat > '${fake}.args'\nexec sleep 30\n`);
     chmodSync(fake, 0o755);
     const s = launchFreerdp({ id: 'pc', binary: fake, args: ['/v:h', '/p:secret'], logPath: join(dir, 'log'), fullscreen: true });
-    await new Promise((r) => setTimeout(r, 800));
+    // Wait for the fake to have read its arguments (a fixed sleep raced on busy machines).
+    for (let i = 0; i < 100 && !(existsSync(`${fake}.args`) && readFileSync(`${fake}.args`, 'utf8').endsWith('\n/p:secret\n')); i++)
+      await new Promise((r) => setTimeout(r, 50));
     expect(hasSession('pc')).toBe(true);
     expect(sessionInfo('pc')).toMatchObject({ fullscreen: true });
     expect(readFileSync(`${fake}.args`, 'utf8')).toBe('/v:h\n/p:secret\n'); // arguments arrive on stdin

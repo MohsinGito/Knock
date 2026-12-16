@@ -42,8 +42,8 @@ npm run check   # typecheck + lint + tests
   `sandbox`, no `nodeIntegration`, the strict CSP).
 - **Secrets stay on the machine.** Passwords go through `safeStorage`, never into logs, files in plain text or
   command lines.
-- **SSH stays narrow.** Knock only runs `systemctl poweroff` and `systemctl reboot` on other computers. Don't widen
-  that.
+- **SSH stays narrow.** Knock only runs `systemctl poweroff` and `systemctl reboot` on other computers, and sends
+  files over SFTP as the computer's own user. Don't add other commands or use sudo for anything else.
 - **Works on all three systems.** If something is macOS-, Windows- or Linux-only, say so in the pull request.
 - **Add a line to `CHANGELOG.md`** for anything a user would notice.
 

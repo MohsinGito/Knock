@@ -3,6 +3,18 @@
 What changed in each version of Knock, newest first. Downloads are on the
 [Releases page](https://github.com/MohsinGito/Knock/releases).
 
+## 1.3.0
+
+- Send files and folders to a computer: drop them on its card, its place on the map, the panel beside the map or its
+  remote desktop tab, or use **Send files…**. Choose the folder they go into (Desktop, Downloads, home or any path).
+- A transfers panel above the status bar shows progress, speed and time left, with pause, resume and cancel.
+  Knock tells you when a transfer finishes.
+- Sending again only sends what changed, and a transfer that stops (a dropped connection, a sleeping computer, Pause)
+  picks up where it left off, even halfway through a big file.
+- Uses the SSH setup you already have for shutdown and restart (no sudo needed).
+- Connect on a computer that's already on but has remote desktop turned off now says so within seconds, with how to
+  turn it on, instead of waiting out the whole boot timeout.
+
 ## 1.2.0
 
 - Each open remote desktop gets a tab at the top of Knock. Click it to bring that window to the front, switch it

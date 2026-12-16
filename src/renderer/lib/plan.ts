@@ -9,7 +9,7 @@ export type Action = { id: ActionId; label: string; hint?: string; danger?: bool
 
 export type Tone = 'online' | 'connected' | 'offline' | 'unknown' | 'busy' | 'error';
 
-export type Check = { key: 'wake' | 'status' | 'rdp' | 'power'; label: string; ok: boolean; detail: string; fix?: Action };
+export type Check = { key: 'wake' | 'status' | 'rdp' | 'power' | 'files'; label: string; ok: boolean; detail: string; fix?: Action };
 
 export type Plan = {
   tone: Tone;
@@ -94,6 +94,14 @@ export function planFor(d: DeviceView, s: DeviceState | undefined, local: Local 
           : !d.sshUser
             ? 'One-time setup, about a minute'
             : 'No SSH key on this computer yet',
+      fix: powerReady ? undefined : setupPower,
+    },
+    {
+      key: 'files',
+      label: 'Send files',
+      ok: powerReady,
+      // Same SSH setup as power: only the key, no sudo.
+      detail: powerReady ? `Drop files on it · into ${d.sendDir ?? '~/Desktop'}` : !d.host ? 'Needs its address' : 'Uses the same SSH setup as shut down',
       fix: powerReady ? undefined : setupPower,
     },
   ];
