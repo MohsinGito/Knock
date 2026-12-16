@@ -14,6 +14,8 @@ export type Device = {
   /** How long the last wake took, from the wake signal to the computer answering (ms). */
   lastBootMs?: number | null;
   createdAt: number;
+  /** The folder on the device that files were last sent to ("~/Desktop" until then). */
+  sendDir?: string;
 };
 
 /** What the UI receives: the device plus facts about its secrets (never the secrets). */
@@ -93,6 +95,37 @@ export type Scan = { at: number | null; scanning: boolean; found: Discovered[] }
 export type UpdateState =
   { kind: 'none' } | { kind: 'available'; version: string } | { kind: 'downloading'; version: string; percent: number } | { kind: 'ready'; version: string };
 
+/** Files and folders on its way to a device. Runs one at a time per device; the rest wait as `queued`. */
+export type TransferStatus = 'queued' | 'comparing' | 'sending' | 'paused' | 'done' | 'failed' | 'canceled';
+
+export type Transfer = {
+  id: string;
+  deviceId: string;
+  deviceName: string;
+  /** "photos", "photos and 3 more" */
+  label: string;
+  /** The folder as chosen ("~/Desktop"), and where that is on the device once known. */
+  dest: string;
+  target: string | null;
+  status: TransferStatus;
+  /** Why it failed. */
+  error: string | null;
+  files: number;
+  filesDone: number;
+  /** Files that were already there, unchanged. */
+  skipped: number;
+  bytes: number;
+  bytesDone: number;
+  /** Bytes a second, smoothed; 0 when not sending. */
+  speed: number;
+  current: string | null;
+  createdAt: number;
+  endedAt: number | null;
+};
+
+/** What a drop adds up to, before it's sent. */
+export type Measure = { files: number; folders: number; bytes: number; items: { path: string; folder: boolean; bytes: number }[] };
+
 export type WakeResult = { targets: string[]; packets: number };
 
 /** Every request the UI can make of the main process. */
@@ -126,6 +159,20 @@ export type KnockApi = {
   openLogs(): Promise<void>;
   openExternal(url: string): Promise<void>;
   copy(text: string): Promise<void>;
+  /** The path of a dropped file (the page itself can't see paths). */
+  pathForFile(file: File): string;
+  /** Asks for files (or, with `folder`, a folder) to send. */
+  pickToSend(folder: boolean): Promise<string[]>;
+  measure(paths: string[]): Promise<Measure>;
+  /** Sends files and folders into `dest` on the device ("~/Desktop", "/srv/drop"…). */
+  send(id: string, paths: string[], dest: string): Promise<Transfer>;
+  transfers(): Promise<Transfer[]>;
+  pauseTransfer(id: string): Promise<void>;
+  resumeTransfer(id: string): Promise<void>;
+  cancelTransfer(id: string): Promise<void>;
+  /** Removes finished, failed and canceled transfers from the list. */
+  clearTransfers(): Promise<void>;
+  onTransfers(fn: (transfers: Transfer[]) => void): () => void;
   onState(fn: (states: StateMap) => void): () => void;
   onDevices(fn: (devices: DeviceView[]) => void): () => void;
   onCommand(fn: (cmd: string, arg?: string) => void): () => void;

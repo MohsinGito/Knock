@@ -1,5 +1,5 @@
 // The app's state: devices and live status, pushed from the main process (no polling).
-import type { DeviceState, DeviceView, Environment, KnockApi, Scan, StateMap } from '@shared/types';
+import type { DeviceState, DeviceView, Environment, KnockApi, Scan, StateMap, Transfer } from '@shared/types';
 import { create } from 'zustand';
 
 declare global {
@@ -12,7 +12,14 @@ export const knock = window.knock;
 export const isMac = knock.platform === 'darwin';
 export const modKey = isMac ? '⌘' : 'Ctrl';
 
-type Dialog = { kind: 'add' } | { kind: 'edit'; id: string; tab?: string } | { kind: 'discover' } | { kind: 'wake-mac' } | { kind: 'settings' } | null;
+type Dialog =
+  | { kind: 'add' }
+  | { kind: 'edit'; id: string; tab?: string }
+  | { kind: 'discover' }
+  | { kind: 'wake-mac' }
+  | { kind: 'settings' }
+  | { kind: 'send'; id: string; paths: string[] }
+  | null;
 
 export type View = 'map' | 'list';
 
@@ -28,6 +35,9 @@ type S = {
   dialog: Dialog;
   /** Prefill for the add dialog (from Find devices). */
   draft: { name?: string; mac?: string; host?: string } | null;
+  transfers: Transfer[];
+  /** The transfers panel above the status bar. */
+  transfersOpen: boolean;
 };
 
 const VIEW_KEY = 'knock.view';
@@ -43,6 +53,8 @@ export const useKnock = create<S>(() => ({
   selected: null,
   dialog: null,
   draft: null,
+  transfers: [],
+  transfersOpen: false,
 }));
 
 /** Re-reads FreeRDP and the SSH key, which settings and the device dialog can change. */
@@ -59,9 +71,24 @@ export const setView = (view: View) => {
 };
 export const select = (selected: string | null) => useKnock.setState({ selected });
 
+export const showTransfers = (transfersOpen: boolean) => useKnock.setState({ transfersOpen });
+
+/** Opens the send dialog for a device, with what was dropped (or nothing yet). */
+export const openSend = (id: string, paths: string[] = []) => openDialog({ kind: 'send', id, paths });
+
+/** Still running or waiting, as opposed to finished, failed or canceled. */
+export const isActive = (t: Transfer) => t.status === 'queued' || t.status === 'comparing' || t.status === 'sending';
+
 export async function boot() {
-  const [devices, states, scan, env] = await Promise.all([knock.listDevices(), knock.states(), knock.lastScan(), knock.environment()]);
-  useKnock.setState({ devices, states, scan, env, ready: true });
+  const [devices, states, scan, env, transfers] = await Promise.all([
+    knock.listDevices(),
+    knock.states(),
+    knock.lastScan(),
+    knock.environment(),
+    knock.transfers(),
+  ]);
+  useKnock.setState({ devices, states, scan, env, transfers, ready: true });
+  knock.onTransfers((transfers) => useKnock.setState({ transfers }));
   knock.onDevices((devices) => useKnock.setState({ devices }));
   knock.onState((states) => useKnock.setState({ states }));
   knock.onScan((scan) => useKnock.setState({ scan }));

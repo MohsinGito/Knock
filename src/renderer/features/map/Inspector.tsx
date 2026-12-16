@@ -2,14 +2,32 @@
 // for it right now (Wake & connect when it's asleep, Connect when it's awake, Disconnect when a session
 // is open) and a checklist of what it's set up for.
 import type { DeviceView, Discovered } from '@shared/types';
-import { CircleCheck, CircleDashed, Copy, MonitorPlay, MoreHorizontal, Pencil, Power, Radar, RotateCcw, Save, Trash2, Unplug, Wrench, Zap } from 'lucide-react';
+import {
+  CircleCheck,
+  CircleDashed,
+  Copy,
+  MonitorPlay,
+  MoreHorizontal,
+  Pencil,
+  Power,
+  Radar,
+  RotateCcw,
+  Save,
+  Trash2,
+  Unplug,
+  Upload,
+  Wrench,
+  Zap,
+} from 'lucide-react';
 import type { ComponentType, ReactNode } from 'react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Switch } from '@/components/ui/misc';
 import { useDeviceActions } from '@/features/devices/actions';
-import { knock, openDialog, useKnock } from '@/lib/knock';
+import { DropVeil, useFileDrop } from '@/features/transfer/drop';
+import { DeviceTransfer } from '@/features/transfer/Transfers';
+import { knock, openDialog, openSend, useKnock } from '@/lib/knock';
 import { type Action, type ActionId, duration, planFor, type Tone } from '@/lib/plan';
 import { useNow } from '@/lib/useNow';
 import { ago, cn, errorText } from '@/lib/utils';
@@ -42,8 +60,10 @@ export function Inspector() {
   const device = useKnock((s) => s.devices.find((d) => d.id === selected));
   const { computers } = useFound();
   const found = computers.find((f) => foundKey(f) === selected);
+  const drop = useFileDrop(device);
   return (
-    <aside aria-label="Selected computer" className="flex w-[320px] shrink-0 flex-col overflow-y-auto border-l border-line bg-bg-2">
+    <aside {...drop.props} aria-label="Selected computer" className="relative flex w-[320px] shrink-0 flex-col overflow-y-auto border-l border-line bg-bg-2">
+      {device ? <DropVeil show={drop.over} name={device.name} /> : null}
       {device ? (
         <DeviceInspector key={device.id} d={device} />
       ) : found ? (
@@ -146,6 +166,8 @@ function DeviceInspector({ d }: { d: DeviceView }) {
 
       {plan.secondary.length ? <div className="flex gap-2">{plan.secondary.map((a) => button(a, 'default', 'lg'))}</div> : null}
 
+      <DeviceTransfer id={d.id} className="rounded-md bg-surface px-2.5 py-2" />
+
       <section>
         <Heading>Ready for</Heading>
         <ul className="flex flex-col">
@@ -190,6 +212,10 @@ function DeviceInspector({ d }: { d: DeviceView }) {
       </section>
 
       <div className="mt-auto flex gap-2 pt-1">
+        <Button className="flex-1" size="lg" onClick={() => openSend(d.id)}>
+          <Upload />
+          Send files…
+        </Button>
         <Button className="flex-1" size="lg" onClick={() => openDialog({ kind: 'edit', id: d.id })}>
           <Pencil />
           Edit…

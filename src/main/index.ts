@@ -1,6 +1,6 @@
 // Knock's desktop app: one window, a menu-bar/tray menu, and the engine (core/knock.ts) running in this process.
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { DeviceInput, Settings, StateMap } from '@shared/types';
 import {
@@ -296,6 +296,15 @@ function handle(channel: string, fn: (...args: any[]) => unknown) {
   });
 }
 
+/** Paths from the page: absolute paths on this computer, nothing else. */
+function localPaths(paths: unknown): string[] {
+  if (!Array.isArray(paths) || !paths.length || paths.length > 10_000) throw new UserError('Choose something to send.');
+  return paths.map((p) => {
+    if (typeof p !== 'string' || !isAbsolute(p) || !existsSync(p)) throw new UserError(`Not a file on this computer: ${String(p)}`);
+    return p;
+  });
+}
+
 function environment() {
   const { sshKeyPath, freerdpPath } = knock.store.settings();
   return {
@@ -358,6 +367,20 @@ function ipc() {
     if (typeof url === 'string' && /^https:\/\//.test(url)) return shell.openExternal(url);
   });
   handle('copy', (text: string) => clipboard.writeText(String(text)));
+  handle('pickToSend', async (folder: unknown) => {
+    // macOS can offer files and folders in one dialog; Windows and Linux can't, so they ask for one or the other.
+    const properties: ('openFile' | 'openDirectory' | 'multiSelections' | 'showHiddenFiles')[] =
+      folder === true ? ['openDirectory', 'multiSelections'] : isMac ? ['openFile', 'openDirectory', 'multiSelections'] : ['openFile', 'multiSelections'];
+    const r = await dialog.showOpenDialog(win!, { title: 'Send to device', buttonLabel: 'Choose', properties });
+    return r.canceled ? [] : r.filePaths;
+  });
+  handle('measure', (paths: unknown) => knock.measure(localPaths(paths)));
+  handle('send', (id: string, paths: unknown, dest: unknown) => knock.send(id, localPaths(paths), String(dest ?? '')));
+  handle('transfers', () => knock.transfers());
+  handle('pauseTransfer', (id: string) => knock.pauseTransfer(id));
+  handle('resumeTransfer', (id: string) => knock.resumeTransfer(id));
+  handle('cancelTransfer', (id: string) => knock.cancelTransfer(id));
+  handle('clearTransfers', () => knock.clearTransfers());
 }
 
 // ---------- start ----------
@@ -386,6 +409,7 @@ else {
     });
     knock.on('devices', (d) => send('knock:devices', d));
     knock.on('scan', (s) => send('knock:scan', s));
+    knock.on('transfers', (t) => send('knock:transfers', t));
 
     // In development the bundle is Electron's own, so set Knock's Dock icon explicitly (packaged builds have it).
     if (DEV && isMac) app.dock?.setIcon(join(HERE, '../../build/icon.png'));
