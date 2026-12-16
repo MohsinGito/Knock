@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { join } from 'node:path';
 import type { Activity, ActivityKind, Device, DeviceInput, DeviceState, DeviceView, Scan, StateMap } from '@shared/types';
 import { discover } from './discover';
-import { checkPort, probe, RDP_PORT } from './probe';
+import { checkPort, probe, RDP_PORT, SSH_PORT } from './probe';
 import {
   type AppHome,
   closeSession,
@@ -26,6 +26,8 @@ import { wake } from './wol';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const WATCH_MS = 180_000; // how long a wake / shutdown / restart is followed before giving up
 const ERROR_MS = 60_000; // how long a failure stays on the card
+const RDP_GRACE_AWAKE_MS = 15_000; // already on when Connect was pressed: remote desktop should answer soon
+const RDP_GRACE_BOOTED_MS = 90_000; // just booted: services can lag the network by a minute or so
 const SCAN_FIRST_MS = 4_000; // the first background scan, once startup has settled
 const SCAN_EVERY_MS = 10 * 60_000; // then a look around the network this often
 
@@ -290,21 +292,37 @@ export class Knock extends EventEmitter {
   private async connectFlow(d: Device) {
     const id = d.id;
     const { bootTimeout } = this.store.settings();
-    if ((await checkPort(d.host, RDP_PORT, 1500)) !== 'open') {
-      this.setActivity(id, 'connect', 'waking', 'Waking up…');
-      await this.sendWake(d);
+    const first = await checkPort(d.host, RDP_PORT, 1500);
+    if (first !== 'open') {
+      // Already up (it refuses RDP or answers SSH)? Then waking won't help: only give remote desktop a moment to start.
+      const alreadyUp = first === 'refused' || (await checkPort(d.host, SSH_PORT, 1500)) === 'open';
       const start = Date.now();
+      let upSince = alreadyUp ? start : 0;
       let lastPacket = start;
-      this.setActivity(id, 'connect', 'booting', 'Waiting for it to boot…');
-      while ((await checkPort(d.host, RDP_PORT, 1500)) !== 'open') {
+      if (alreadyUp) {
+        this.setActivity(id, 'connect', 'booting', 'Waiting for remote desktop…');
+      } else {
+        this.setActivity(id, 'connect', 'waking', 'Waking up…');
+        await this.sendWake(d);
+        this.setActivity(id, 'connect', 'booting', 'Waiting for it to boot…');
+      }
+      for (;;) {
+        const rdp = await checkPort(d.host, RDP_PORT, 1500);
+        if (rdp === 'open') break;
+        if (!upSince && (rdp === 'refused' || (await checkPort(d.host, SSH_PORT, 1500)) === 'open')) upSince = Date.now();
+        if (upSince && Date.now() - upSince > (alreadyUp ? RDP_GRACE_AWAKE_MS : RDP_GRACE_BOOTED_MS)) {
+          throw new Error(
+            `${d.name} is on, but remote desktop isn't answering on port ${RDP_PORT}. Turn on remote desktop on it (Ubuntu: Settings → System → Remote Desktop, or install xrdp).`,
+          );
+        }
         if (Date.now() - start > bootTimeout * 1000) throw new Error(`It didn't come online within ${Math.round(bootTimeout / 60)} minutes.`);
-        if (Date.now() - lastPacket > 30_000) {
+        if (!upSince && Date.now() - lastPacket > 30_000) {
           await wake(d.mac); // resend in case the first was missed
           lastPacket = Date.now();
         }
         await sleep(2000);
       }
-      this.recordBoot(id, Date.now() - start);
+      if (!alreadyUp) this.recordBoot(id, Date.now() - start);
       await sleep(4000); // let the login screen finish starting
       this.host.notify(d.name, `${d.name} is awake. Opening remote desktop…`);
     }
