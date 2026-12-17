@@ -47,8 +47,9 @@ restart it from the same window, or from the menu bar without opening the app at
 - **Send files and folders.** Drop them on a computer (its card, its place on the map, the panel beside the map, or its
   remote desktop tab) and pick the folder they go into. A panel above the status bar shows each transfer's progress,
   speed and time left, with pause, resume and cancel. Files already there unchanged are skipped, and a transfer that
-  stops picks up where it left off, so sending a big folder again only sends what changed. It works with any computer
-  that has SSH (Linux, macOS with Remote Login, Windows with OpenSSH Server) and uses the same key as shutdown.
+  stops picks up where it left off, so sending a big folder again only sends what changed. Folders of thousands of
+  small files stream in one go, so a send runs as fast as your network allows. It works with any computer that has
+  SSH (Linux, macOS with Remote Login, Windows with OpenSSH Server) and uses the same key as shutdown.
 - **Menu bar / system tray.** Every device with its status, and Connect, Wake, Restart and Shut Down, without opening the window.
 - **Notifications** when a computer wakes up, finishes shutting down, or is back after a restart.
 - **Find devices.** Knock looks around your network in the background and puts new computers on the map, ready to save.
@@ -153,11 +154,17 @@ flowchart LR
   (`ipconfig /all` on Windows, `ip link` on Linux).
 - **Power:** an SSH session (via [`ssh2`](https://github.com/mscdex/ssh2)) runs `sudo -n systemctl poweroff|reboot`, and
   no other command. A connection that drops while the computer powers off counts as success.
-- **Sending files:** SFTP over the same SSH connection: no extra server, port or password. Knock compares size and
-  modification time to skip what's already there, checks the computer has the space, then writes each file to a hidden
-  `.name.<tag>.knockpart` beside its place and renames it when complete, so a half-sent file never looks finished. The
-  tag comes from the file's size and time, so an interrupted file resumes only into the same version of it. Several
-  files go at once, each with many writes in flight, which keeps the network busy; on a home network it matches `scp`.
+- **Sending files:** over the same SSH connection: no extra server, port or password. Knock lists each folder on the
+  computer once (many at a time) and compares size and modification time to skip what's already there, then checks
+  the computer has the space. Two lanes then run at once:
+  - Files under 8 MB go as one tar stream that the computer's own `tar` unpacks as it arrives, so thousands of small
+    files cost no round trip each. An interrupted file is left with the wrong size or time, so the next send replaces it.
+  - Bigger files go over SFTP, each to a hidden `.name.<tag>.knockpart` beside its place, renamed when complete, so a
+    half-sent file never looks finished. The tag comes from the file's size and time, so an interrupted file resumes
+    only into the same version of it. Several go at once, each with many writes in flight.
+
+  A computer without `tar`, and Windows, get everything over SFTP. The socket has Nagle's algorithm off: SFTP is small
+  request/reply exchanges, and with it on each one waits out the other side's delayed ACK.
 
 ## Privacy & security
 
@@ -204,7 +211,7 @@ npm run dist         # installers for the current OS → release/
 | --- | --- |
 | `src/main/index.ts` | Electron main: window, tray, menus, notifications, IPC |
 | `src/main/updater.ts` | Update checks against GitHub Releases, the header's Update button and restart |
-| `src/main/core/` | The engine, with no Electron imports: `wol`, `probe`, `rdp`, `ssh`, `transfer` (sending files over SFTP), `discover`, `store`, `knock` (status, connect flow and the transfer queue) |
+| `src/main/core/` | The engine, with no Electron imports: `wol`, `probe`, `rdp`, `ssh`, `transfer` (sending files: folder listings, a tar stream and SFTP), `discover`, `store`, `knock` (status, connect flow and the transfer queue) |
 | `src/preload/` | The typed bridge (`window.knock`), the UI's only access to the system |
 | `src/renderer/` | React 19 + Tailwind v4 + Radix UI: `app/` (shell), `features/` (map, devices, transfer, settings), `components/ui/` (kit), `lib/plan.ts` (which buttons a device gets) |
 | `src/shared/` | Types and formatting shared by all three |

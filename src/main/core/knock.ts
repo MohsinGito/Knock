@@ -463,6 +463,8 @@ export class Knock extends EventEmitter {
       error: null,
       files: 0,
       filesDone: 0,
+      folders: 0,
+      checked: 0,
       skipped: 0,
       bytes: 0,
       bytesDone: 0,
@@ -546,7 +548,16 @@ export class Knock extends EventEmitter {
         dest: v.dest,
         signal: abort.signal,
         onProgress: (p) => {
-          Object.assign(v, { target: p.target, status: p.phase, filesDone: p.filesDone, skipped: p.skipped, bytesDone: p.bytesDone, current: p.current });
+          Object.assign(v, {
+            target: p.target,
+            status: p.phase,
+            folders: p.folders,
+            checked: p.checked,
+            filesDone: p.filesDone,
+            skipped: p.skipped,
+            bytesDone: p.bytesDone,
+            current: p.current,
+          });
           this.tickSpeed(j, p.sent);
           this.emitTransfersSoon();
         },
