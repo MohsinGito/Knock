@@ -3,6 +3,15 @@
 What changed in each version of Knock, newest first. Downloads are on the
 [Releases page](https://github.com/MohsinGito/Knock/releases).
 
+## 1.4.0
+
+- Sending is much faster. A folder of many small files now streams in one go instead of file by file: 3,931 files
+  that took 72 seconds take 8, and a big folder runs as fast as your network allows. Big files still resume
+  part-way after an interruption.
+- Sending a folder again checks what's already there in seconds, even with thousands of folders.
+- While it checks, the transfers panel counts the folders, so a big send never looks stuck.
+- Shutdown, restart and transfers no longer wait about 40 ms on every exchange with the computer.
+
 ## 1.3.0
 
 - Send files and folders to a computer: drop them on its card, its place on the map, the panel beside the map or its

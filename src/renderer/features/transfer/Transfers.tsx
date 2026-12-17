@@ -94,7 +94,9 @@ function line(t: Transfer): string {
     case 'queued':
       return 'Waiting for the transfer before it';
     case 'comparing':
-      return t.files ? `Checking what's already there · ${count(t.files, 'file')}` : 'Connecting…';
+      if (!t.files) return 'Connecting…';
+      if (t.folders > 1 && t.target) return `Checking what's already there · ${t.checked.toLocaleString('en-US')} of ${count(t.folders, 'folder')}`;
+      return `Checking what's already there · ${count(t.files, 'file')}`;
     case 'sending': {
       const left = t.speed > 0 ? ` · ${duration(((t.bytes - t.bytesDone) / t.speed) * 1000)} left` : '';
       return `${bytes(t.bytesDone)} of ${bytes(t.bytes)}${t.speed ? ` · ${bytes(t.speed)}/s` : ''}${left}`;
@@ -178,9 +180,15 @@ function TransferRow({ t }: { t: Transfer }) {
             className={cn(
               'h-full rounded-full transition-[width]',
               tone === 'brand' ? 'bg-brand-b' : 'bg-faint',
-              t.status === 'comparing' && !t.bytesDone && 'w-1/3 animate-pulse',
+              t.status === 'comparing' && !t.bytesDone && !t.checked && 'w-1/3 animate-pulse',
             )}
-            style={t.status === 'comparing' && !t.bytesDone ? undefined : { width: `${p}%` }}
+            style={
+              t.status === 'comparing' && !t.bytesDone
+                ? t.checked
+                  ? { width: `${Math.floor((t.checked / Math.max(1, t.folders)) * 100)}%` }
+                  : undefined
+                : { width: `${p}%` }
+            }
           />
         </div>
       ) : null}

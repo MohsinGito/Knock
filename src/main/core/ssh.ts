@@ -91,6 +91,8 @@ export function sshConnect(t: Target): Promise<SshClient> {
     conn
       .once('ready', () => {
         conn.off('error', fail);
+        // SFTP is small request/reply round trips: with Nagle on, each one waits out the peer's delayed ACK (~40 ms).
+        conn.setNoDelay(true);
         // A later failure surfaces through the caller's requests and 'close'; an unheard 'error' would crash Knock.
         conn.on('error', () => {});
         ok(conn);

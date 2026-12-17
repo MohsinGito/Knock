@@ -112,6 +112,9 @@ export type Transfer = {
   error: string | null;
   files: number;
   filesDone: number;
+  /** Folders in what's sent, and how many have been checked on the device so far. */
+  folders: number;
+  checked: number;
   /** Files that were already there, unchanged. */
   skipped: number;
   bytes: number;
