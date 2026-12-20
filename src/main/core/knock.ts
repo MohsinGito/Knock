@@ -4,7 +4,20 @@ import { EventEmitter } from 'node:events';
 import { basename, join } from 'node:path';
 import { bytes, count } from '@shared/format';
 import { onTailnet } from '@shared/net';
-import type { Activity, ActivityKind, Device, DeviceInput, DeviceState, DeviceView, Measure, Scan, StateMap, Tailscale, Transfer } from '@shared/types';
+import type {
+  Activity,
+  ActivityKind,
+  BootEntries,
+  Device,
+  DeviceInput,
+  DeviceState,
+  DeviceView,
+  Measure,
+  Scan,
+  StateMap,
+  Tailscale,
+  Transfer,
+} from '@shared/types';
 import { discover } from './discover';
 import { checkPort, probe, RDP_PORT, SSH_PORT } from './probe';
 import {
@@ -21,11 +34,11 @@ import {
   type Screen,
   sessionInfo,
 } from './rdp';
-import { HostKeyMismatch, type PowerAction, power, type Target } from './ssh';
+import { HostKeyMismatch, type PowerAction, parseEfiboot, power, powerCommand, read, switchCommand, type Target } from './ssh';
 import type { Store } from './store';
 import { findTailscale, NO_TAILSCALE, readTailscale, startTailscale } from './tailscale';
 import { connectRemote, normalizeDest, planOf, type Remote, Stopped, send } from './transfer';
-import { normalizeHost, normalizeMac, normalizeName, normalizeUser, UserError } from './validate';
+import { normalizeBootEntry, normalizeHost, normalizeMac, normalizeName, normalizeUser, UserError } from './validate';
 import { wake } from './wol';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -36,6 +49,7 @@ const RDP_GRACE_BOOTED_MS = 90_000; // just booted: services can lag the network
 const SCAN_FIRST_MS = 4_000; // the first background scan, once startup has settled
 const SCAN_EVERY_MS = 10 * 60_000; // then a look around the network this often
 const TRANSFER_TICK_MS = 250; // how often transfer progress goes to the UI
+const SWITCH_BACK_MS = 60_000; // after restarting into another system: the old one answering again past this means it came back instead
 export const DEFAULT_SEND_DIR = '~/Desktop';
 
 export type Host = {
@@ -99,6 +113,7 @@ export class Knock extends EventEmitter {
           latency: null,
           onlineSince: null,
           blocked: null,
+          otherSystem: null,
         }),
       );
     return s;
@@ -137,7 +152,69 @@ export class Knock extends EventEmitter {
       rdpUser: normalizeUser(input.rdpUser ?? base?.rdpUser, 'remote desktop username'),
       sshUser: normalizeUser(input.sshUser ?? base?.sshUser, 'SSH username'),
       fullscreen: input.fullscreen ?? base?.fullscreen ?? true,
+      system: input.system === 'windows' || input.system === 'linux' ? input.system : base?.system,
+      bootEntry: normalizeBootEntry(input.bootEntry ?? base?.bootEntry) || undefined,
     };
+  }
+
+  /** The other systems of the same computer: cards with this card's MAC address, when both have a boot entry. */
+  private siblings(d: Device): Device[] {
+    if (!d.bootEntry) return [];
+    return this.store.devices().filter((o) => o.id !== d.id && o.mac === d.mac && !!o.bootEntry);
+  }
+
+  /** The first of `devices` that answers (remote desktop or SSH), or null. */
+  private async runningOf(devices: Device[]): Promise<Device | null> {
+    const up = await Promise.all(
+      devices.map(async (o) => {
+        if (!o.host || this.tailscaleBlock(o)) return false;
+        const [rdp, ssh] = await Promise.all([checkPort(o.host, RDP_PORT, 1500), checkPort(o.host, SSH_PORT, 1500)]);
+        return rdp !== 'down' || ssh !== 'down';
+      }),
+    );
+    return devices.find((_, i) => up[i]) ?? null;
+  }
+
+  /** Restarts the computer from `from` (the system running now) into `to`. */
+  private async switchSystem(from: Device, to: Device) {
+    if (!to.bootEntry) throw new UserError(`${to.name} has no boot entry. Set it in Edit → Dual boot.`);
+    if (!from.sshUser)
+      throw new UserError(
+        `${from.name} is running. To switch to ${to.name}, Knock restarts it over SSH: set that up in ${from.name}'s Edit → Shutdown & restart.`,
+      );
+    await this.ensureTailscale(from);
+    try {
+      await power({ ...this.target(from), command: switchCommand(from.system, to.bootEntry) });
+    } catch (e) {
+      const why = e instanceof Error ? e.message : String(e);
+      throw new UserError(`Couldn't restart ${from.name} into ${to.name}: ${why}`);
+    }
+    this.disconnect(from.id); // its remote desktop would only freeze as it restarts
+  }
+
+  /** Reads the computer's UEFI boot entries through whichever of its Linux cards is running (`efibootmgr`). */
+  async bootEntries(id: string): Promise<BootEntries> {
+    const d = this.must(id);
+    const linux = [d, ...this.store.devices().filter((o) => o.id !== d.id && o.mac === d.mac)].filter(
+      (o) => (o.system ?? 'linux') === 'linux' && o.host && o.sshUser,
+    );
+    if (!linux.length)
+      throw new UserError(
+        "Knock reads the boot entries from the computer's Linux system over SSH. Give Linux its own card (same MAC address) with Shutdown & restart set up.",
+      );
+    for (const o of linux) {
+      if (this.tailscaleBlock(o) || (await checkPort(o.host, SSH_PORT, 1500)) !== 'open') continue;
+      let found: Omit<BootEntries, 'from'>;
+      try {
+        // Not every distribution puts sbin on a normal user's PATH; reading the entries needs no root.
+        found = parseEfiboot(await read(this.target(o), 'PATH="$PATH:/usr/sbin:/sbin" efibootmgr'));
+      } catch (e) {
+        throw new UserError(`Couldn't read the boot entries on ${o.name}: ${e instanceof HostKeyMismatch || e instanceof Error ? e.message : e}`);
+      }
+      if (!found.entries.length) throw new UserError(`${o.name} lists no UEFI boot entries. Dual boot switching needs a UEFI computer.`);
+      return { from: o.name, ...found };
+    }
+    throw new UserError(`Start the computer in Linux (${linux.map((o) => o.name).join(' or ')}), then try again: Knock reads the boot entries there.`);
   }
 
   async add(input: DeviceInput): Promise<DeviceView> {
@@ -268,6 +345,10 @@ export class Knock extends EventEmitter {
         s.checkedAt = Date.now();
         this.follow(d, s);
       }
+      for (const d of devices) {
+        const s = this.stateOf(d.id);
+        s.otherSystem = s.presence === 'online' ? null : (this.siblings(d).find((o) => this.stateOf(o.id).presence === 'online')?.name ?? null);
+      }
       this.emitState();
     } finally {
       this.checking = false;
@@ -340,20 +421,11 @@ export class Knock extends EventEmitter {
     if (!d.host || !d.sshUser) throw new UserError('Set the address and SSH user first (Edit → Power).');
     await this.ensureTailscale(d);
     try {
-      await power({
-        host: d.host,
-        user: d.sshUser,
-        keyPath: this.store.settings().sshKeyPath,
-        action,
-        knownFingerprint: this.store.hostKey(id),
-        onNewHostKey: (fp) => {
-          this.store.setHostKey(id, fp);
-          this.emitDevices();
-        },
-      });
+      await power({ ...this.target(d), command: powerCommand(d.system, action) });
     } catch (e) {
       throw e instanceof HostKeyMismatch ? new UserError(e.message) : e;
     }
+    this.disconnect(id); // its remote desktop would only freeze as it goes down
     this.wentOffline.delete(id);
     this.setActivity(id, action, 'sent', action === 'shutdown' ? 'Shutting down…' : 'Restarting…');
     this.schedule();
@@ -377,11 +449,17 @@ export class Knock extends EventEmitter {
     if (first !== 'open') {
       // Already up (it refuses RDP or answers SSH)? Then waking won't help: only give remote desktop a moment to start.
       const alreadyUp = first === 'refused' || (await checkPort(d.host, SSH_PORT, 1500)) === 'open';
+      // The computer's other systems: when one of them is running, Knock restarts into this one instead of waking.
+      const others = alreadyUp ? [] : this.siblings(d);
       const start = Date.now();
       let upSince = alreadyUp ? start : 0;
       let lastPacket = start;
+      let switched: { from: Device; at: number } | null = null; // at most once per Connect
+      const running = alreadyUp ? null : await this.runningOf(others);
       if (alreadyUp) {
         this.setActivity(id, 'connect', 'booting', 'Waiting for remote desktop…');
+      } else if (running) {
+        switched = await this.switchInto(d, running);
       } else {
         this.setActivity(id, 'connect', 'waking', 'Waking up…');
         await this.sendWake(d);
@@ -400,18 +478,32 @@ export class Knock extends EventEmitter {
           throw new Error(
             `It didn't come online within ${Math.round(bootTimeout / 60)} minutes. Wake only works on its own network: away from home, it has to be on already.${this.lastSeen(d)}`,
           );
-        if (!upSince && Date.now() - lastPacket > 30_000) {
+        if (!upSince && others.length) {
+          const now = await this.runningOf(others);
+          // Woken into another system: restart into this one. Switched already and that system is back: it can't.
+          if (now && !switched) switched = await this.switchInto(d, now);
+          else if (now && switched && Date.now() - switched.at > SWITCH_BACK_MS) throw new UserError(cameBack(d, switched.from));
+        }
+        if (!upSince && !switched && Date.now() - lastPacket > 30_000) {
           await wake(d.mac); // resend in case the first was missed
           lastPacket = Date.now();
         }
         await sleep(2000);
       }
-      if (!alreadyUp) this.recordBoot(id, Date.now() - start);
+      if (!alreadyUp && !switched) this.recordBoot(id, Date.now() - start);
       await sleep(4000); // let the login screen finish starting
       this.host.notify(d.name, `${d.name} is awake. Opening remote desktop…`);
     }
     this.setActivity(id, 'connect', 'opening', 'Opening remote desktop…');
     await this.openRemoteDesktop(d);
+  }
+
+  /** Restarts the computer from `from` into `d`, showing it on `d`'s card. */
+  private async switchInto(d: Device, from: Device) {
+    this.setActivity(d.id, 'connect', 'switching', `${from.name} is running. Restarting into ${d.name}…`);
+    await this.switchSystem(from, d);
+    this.setActivity(d.id, 'connect', 'switching', `Starting ${d.name}…`);
+    return { from, at: Date.now() };
   }
 
   /** Opens the device's remote desktop. `fullscreen` overrides the device's setting for this window only. */
@@ -705,4 +797,13 @@ export class Knock extends EventEmitter {
   async discover() {
     return (await this.scan()).found;
   }
+}
+
+/** Why a switch to `d` ended back in `from`, and what fixes it. */
+function cameBack(d: Device, from: Device): string {
+  const why =
+    (from.system ?? 'linux') === 'windows'
+      ? ` Restarting Windows starts the computer's first boot choice, so make ${d.name}'s system first in its BIOS/UEFI boot order.`
+      : ` Check ${d.name}'s boot entry in Edit → Dual boot.`;
+  return `${d.name} didn't start: the computer came back up as ${from.name}.${why}`;
 }

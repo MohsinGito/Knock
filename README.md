@@ -115,9 +115,11 @@ Each computer needs a one-time setup. Knock only needs what you'll use.
 
 In Knock, open the device's **Edit → Remote desktop** tab and enter that username and password.
 
-### 3. Shutdown and restart (Linux, optional)
+### 3. Shutdown and restart (optional)
 
-Open **Edit → Shutdown & restart**. Knock shows three commands with copy buttons to run on the Linux computer:
+Open **Edit → Shutdown & restart** and choose what the computer runs.
+
+**Linux.** Knock shows three commands with copy buttons to run on the Linux computer:
 
 1. Install and start SSH.
 2. Authorize Knock's SSH key. Knock creates its own ed25519 key; no password is involved.
@@ -126,9 +128,31 @@ Open **Edit → Shutdown & restart**. Knock shows three commands with copy butto
 Then enter the SSH username (`whoami` on that computer). The first connection pins the computer's SSH identity, and
 Knock refuses to connect if that identity changes.
 
-Steps 1 and 2 are also all that **sending files** needs; the sudoers rule is only for shutdown and restart.
+Steps 1 and 2 are also all that **sending files** needs; the sudoers rule is only for shutdown and restart. The rule
+is checked with `visudo` before it's installed.
 
-### 4. Away from home (optional)
+**Windows.** Two PowerShell commands (Run as administrator): install and start Microsoft's OpenSSH Server, and add
+Knock's key to the administrators' key file. The SSH username is the Windows account name. Knock runs only
+`shutdown /s /t 0` and `shutdown /r /t 0`.
+
+### 4. Dual boot (optional)
+
+For a computer that starts more than one system, such as Linux and Windows:
+
+1. Give each system its own card, with the **same MAC address** and that system's own address.
+2. Set up **Shutdown & restart** on each (Linux and Windows as above).
+3. In each card's **Edit → Dual boot**, click **Read from the computer** (while it runs Linux) and pick the boot
+   entry that starts that system.
+4. On the Linux card, run the Shutdown & restart step 3 command again: it now also allows starting the other
+   systems' entries next.
+
+Then **Connect** on a system that isn't running restarts the computer into it: Linux sets UEFI *BootNext* (one boot
+only) with `efibootmgr --bootnext` and reboots; Windows restarts, which starts the computer's first boot choice. So
+**put Linux first in the BIOS/UEFI boot order**: then Knock can switch both ways. When the computer is off, Connect
+wakes it, and if the other system starts, switches once. Knock never loops: if a restart comes back as the same
+system, it stops and says why.
+
+### 5. Away from home (optional)
 
 Knock talks to a computer at the address you give it, so it works from anywhere that address can be reached. Don't
 open RDP or SSH to the internet. Put both computers on a private network instead, such as
@@ -210,7 +234,7 @@ with context isolation and a strict Content-Security-Policy; it can only call th
 | Symptom | Fix |
 | --- | --- |
 | Wake does nothing | Check that Wake-on-LAN is on in BIOS **and** the OS, the cable is plugged in, and the MAC address is that of the wired card. Some machines only wake from sleep, not from a full shutdown. |
-| *Didn't come online within 3 minutes* | The computer woke but remote desktop isn't running, or its address changed. Set a DHCP reservation, or raise the wait time in Settings. Away from home, wake can't reach it: see [Away from home](#4-away-from-home-optional). |
+| *Didn't come online within 3 minutes* | The computer woke but remote desktop isn't running, or its address changed. Set a DHCP reservation, or raise the wait time in Settings. Away from home, wake can't reach it: see [Away from home](#5-away-from-home-optional). |
 | *Remote desktop rejected the username or password* | Re-enter them in **Edit → Remote desktop**. On GNOME these are the Remote Login credentials, not your account password. |
 | *sudo asked for a password* | Run step 3 of the shutdown setup again. |
 | *The device's SSH identity changed* | Expected after a reinstall: **Edit → Shutdown & restart → Forget**. Otherwise, check what's at that address. |
@@ -259,9 +283,8 @@ certificate exported as `.p12`, base64-encoded), `MAC_CERT_PASSWORD`, `APPLE_ID`
 ## Roadmap
 
 - **Wake from away:** connecting from away already works over Tailscale/WireGuard (see
-  [Away from home](#4-away-from-home-optional)). Next: power control that doesn't depend on Wake-on-LAN, through a
+  [Away from home](#5-away-from-home-optional)). Next: power control that doesn't depend on Wake-on-LAN, through a
   KVM-over-IP box with ATX power control (PiKVM and similar) or a small always-on relay at home.
-- Windows shutdown/restart over SSH (OpenSSH Server ships with Windows).
 - Getting files back from a computer, with a browser for its folders.
 - An optional Knock helper on each computer for faster transfers on multi-gigabit networks, falling back to SFTP.
 - Scheduled wake and shutdown.

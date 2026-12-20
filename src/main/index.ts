@@ -337,6 +337,7 @@ function ipc() {
     if (action !== 'shutdown' && action !== 'restart') throw new UserError('Unknown power action.');
     return knock.power(id, action);
   });
+  handle('bootEntries', (id: string) => knock.bootEntries(id));
   handle('refresh', () => knock.check());
   handle('states', () => knock.states());
   handle('discover', () => knock.discover());

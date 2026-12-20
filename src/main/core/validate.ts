@@ -20,6 +20,14 @@ export function normalizeHost(host: string | undefined): string {
   return h;
 }
 
+/** A UEFI boot entry number ("0", "000a", "Boot000A") as efibootmgr writes it ("000A"); '' for none. */
+export function normalizeBootEntry(entry: string | undefined): string {
+  const e = (entry ?? '').trim().replace(/^boot/i, '');
+  if (!e) return '';
+  if (!/^[0-9a-f]{1,4}$/i.test(e)) throw new UserError(`Not a boot entry: ${entry}. It's 4 hex digits, like 0000.`);
+  return e.toUpperCase().padStart(4, '0');
+}
+
 /** A Linux or Windows account name. Windows allows `DOMAIN\user` and `user@domain`. */
 export function normalizeUser(user: string | undefined, label: string): string {
   const u = (user ?? '').trim();
