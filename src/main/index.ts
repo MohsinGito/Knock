@@ -381,6 +381,8 @@ function ipc() {
   handle('resumeTransfer', (id: string) => knock.resumeTransfer(id));
   handle('cancelTransfer', (id: string) => knock.cancelTransfer(id));
   handle('clearTransfers', () => knock.clearTransfers());
+  handle('tailscale', () => knock.tailscale());
+  handle('startTailscale', () => knock.startTailscale());
 }
 
 // ---------- start ----------
@@ -410,6 +412,7 @@ else {
     knock.on('devices', (d) => send('knock:devices', d));
     knock.on('scan', (s) => send('knock:scan', s));
     knock.on('transfers', (t) => send('knock:transfers', t));
+    knock.on('tailscale', (t) => send('knock:tailscale', t));
 
     // In development the bundle is Electron's own, so set Knock's Dock icon explicitly (packaged builds have it).
     if (DEV && isMac) app.dock?.setIcon(join(HERE, '../../build/icon.png'));

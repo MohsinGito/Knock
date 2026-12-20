@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { basename, join } from 'node:path';
 import { bytes, count } from '@shared/format';
-import type { Activity, ActivityKind, Device, DeviceInput, DeviceState, DeviceView, Measure, Scan, StateMap, Transfer } from '@shared/types';
+import { onTailnet } from '@shared/net';
+import type { Activity, ActivityKind, Device, DeviceInput, DeviceState, DeviceView, Measure, Scan, StateMap, Tailscale, Transfer } from '@shared/types';
 import { discover } from './discover';
 import { checkPort, probe, RDP_PORT, SSH_PORT } from './probe';
 import {
@@ -22,6 +23,7 @@ import {
 } from './rdp';
 import { HostKeyMismatch, type PowerAction, power, type Target } from './ssh';
 import type { Store } from './store';
+import { findTailscale, NO_TAILSCALE, readTailscale, startTailscale } from './tailscale';
 import { connectRemote, normalizeDest, planOf, type Remote, Stopped, send } from './transfer';
 import { normalizeHost, normalizeMac, normalizeName, normalizeUser, UserError } from './validate';
 import { wake } from './wol';
@@ -57,6 +59,8 @@ export class Knock extends EventEmitter {
   private scanTimer: NodeJS.Timeout | null = null;
   private jobs = new Map<string, Job>();
   private transferTimer: NodeJS.Timeout | null = null;
+  private ts: Tailscale = NO_TAILSCALE;
+  private tsStarting: Promise<Tailscale> | null = null;
 
   constructor(
     readonly store: Store,
@@ -85,7 +89,17 @@ export class Knock extends EventEmitter {
     if (!s)
       this.state.set(
         id,
-        (s = { presence: 'unknown', rdp: false, ssh: false, checkedAt: null, activity: null, session: null, latency: null, onlineSince: null }),
+        (s = {
+          presence: 'unknown',
+          rdp: false,
+          ssh: false,
+          checkedAt: null,
+          activity: null,
+          session: null,
+          latency: null,
+          onlineSince: null,
+          blocked: null,
+        }),
       );
     return s;
   }
@@ -180,15 +194,69 @@ export class Knock extends EventEmitter {
     this.timer = setTimeout(() => void this.check(), every);
   }
 
+  // ---------- Tailscale ----------
+  /** Tailscale on this computer, as last read. */
+  tailscale(): Tailscale {
+    return this.ts;
+  }
+
+  private async readTailscale(): Promise<Tailscale> {
+    const next = await readTailscale(findTailscale());
+    if (JSON.stringify(next) !== JSON.stringify(this.ts)) {
+      this.ts = next;
+      this.emit('tailscale', next);
+    }
+    return next;
+  }
+
+  /** Opens Tailscale and connects it (one attempt at a time), then checks every device again. */
+  async startTailscale(): Promise<Tailscale> {
+    const bin = findTailscale();
+    if (!bin) throw new UserError("Tailscale isn't installed on this computer. Get it at tailscale.com/download.");
+    this.tsStarting ??= startTailscale(bin).finally(() => {
+      this.tsStarting = null;
+    });
+    await this.tsStarting;
+    const t = await this.readTailscale();
+    void this.check();
+    return t;
+  }
+
+  /** Why a device can't be reached right now because of Tailscale on this computer, or null. */
+  private tailscaleBlock(d: Device): string | null {
+    if (!d.host || this.ts.running || !onTailnet(d.host, this.ts.peers)) return null;
+    return this.ts.installed ? 'Tailscale is off on this computer' : 'Needs Tailscale on this computer';
+  }
+
+  /** Before reaching a device through Tailscale: make sure Tailscale is on here, starting it if it's off. */
+  private async ensureTailscale(d: Device, kind?: ActivityKind) {
+    if (!onTailnet(d.host, this.ts.peers)) return;
+    if ((await this.readTailscale()).running) return;
+    if (!this.ts.installed) throw new UserError(`${d.name} is reached through Tailscale, which isn't installed on this computer.`);
+    if (kind) this.setActivity(d.id, kind, 'checking', 'Starting Tailscale…');
+    await this.startTailscale();
+  }
+
+  /** "Tailscale last saw it 12 min ago." for a device on the tailnet that Tailscale reports offline; else ''. */
+  private lastSeen(d: Device): string {
+    const h = d.host.toLowerCase();
+    const p = this.ts.peers.find((p) => p.ip === h || p.name.toLowerCase() === h || p.dnsName.toLowerCase() === h);
+    if (!p || p.online || !p.lastSeen) return '';
+    const min = Math.max(1, Math.round((Date.now() - p.lastSeen) / 60_000));
+    return ` Tailscale last saw it ${min < 120 ? `${min} min` : `${Math.round(min / 60)} h`} ago.`;
+  }
+
   /** Checks every device once, then follows up on what's in progress. */
   async check() {
     if (this.checking) return;
     this.checking = true;
     try {
+      await this.readTailscale();
       const devices = this.store.devices();
-      const results = await Promise.all(devices.map(async (d) => [d, d.host ? await probe(d.host) : null] as const));
+      const results = await Promise.all(devices.map(async (d) => [d, d.host && !this.tailscaleBlock(d) ? await probe(d.host) : null] as const));
       for (const [d, r] of results) {
         const s = this.stateOf(d.id);
+        s.blocked = this.tailscaleBlock(d);
         const before = s.presence;
         s.presence = !r ? 'unknown' : r.online ? 'online' : 'offline';
         // Only a computer seen coming up has a known start; one already on when Knock started doesn't.
@@ -270,6 +338,7 @@ export class Knock extends EventEmitter {
   async power(id: string, action: PowerAction) {
     const d = this.must(id);
     if (!d.host || !d.sshUser) throw new UserError('Set the address and SSH user first (Edit → Power).');
+    await this.ensureTailscale(d);
     try {
       await power({
         host: d.host,
@@ -303,6 +372,7 @@ export class Knock extends EventEmitter {
   private async connectFlow(d: Device) {
     const id = d.id;
     const { bootTimeout } = this.store.settings();
+    await this.ensureTailscale(d, 'connect');
     const first = await checkPort(d.host, RDP_PORT, 1500);
     if (first !== 'open') {
       // Already up (it refuses RDP or answers SSH)? Then waking won't help: only give remote desktop a moment to start.
@@ -328,7 +398,7 @@ export class Knock extends EventEmitter {
         }
         if (Date.now() - start > bootTimeout * 1000)
           throw new Error(
-            `It didn't come online within ${Math.round(bootTimeout / 60)} minutes. Wake only works on its own network: away from home, it has to be on already.`,
+            `It didn't come online within ${Math.round(bootTimeout / 60)} minutes. Wake only works on its own network: away from home, it has to be on already.${this.lastSeen(d)}`,
           );
         if (!upSince && Date.now() - lastPacket > 30_000) {
           await wake(d.mac); // resend in case the first was missed
@@ -543,6 +613,7 @@ export class Knock extends EventEmitter {
       const d = this.must(v.deviceId);
       const plan = await planOf(j.paths);
       Object.assign(v, { files: plan.files.length, bytes: plan.bytes });
+      await this.ensureTailscale(d);
       remote = await connectRemote(this.target(d));
       if (abort.signal.aborted) throw new Stopped();
       const p = await send({

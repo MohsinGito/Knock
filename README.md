@@ -136,8 +136,15 @@ open RDP or SSH to the internet. Put both computers on a private network instead
 
 1. Install Tailscale on this computer and on the one you connect to, and sign in to the same account on both.
 2. In the Tailscale admin console, turn off **key expiry** for the computer you connect to, so it stays reachable.
-3. In Knock, set that computer's address to its Tailscale address (`100.x.y.z`, or its MagicDNS name). At home,
-   Tailscale connects the two directly over your network, so nothing gets slower.
+3. In Knock, set that computer's address to its Tailscale address (`100.x.y.z`, or its MagicDNS name). The address
+   field lists the computers on your Tailscale network to pick from. At home, Tailscale connects the two directly
+   over your network, so nothing gets slower.
+
+Knock reads Tailscale's state from the Tailscale app on this computer (it doesn't bundle Tailscale). The status bar
+shows whether it's on; a computer with a Tailscale address says *Tailscale is off on this computer* instead of
+*Offline* when that's the reason; and Connect, shutdown, restart and sending files turn Tailscale on first if it's off.
+Knock never signs in for you: if Tailscale needs a login, it says so. On Linux, starting Tailscale needs `sudo` unless
+you've made yourself its operator (`sudo tailscale set --operator=$USER`).
 
 Connect, shutdown, restart, status and sending files then work at home and away. **Wake doesn't:** the wake signal
 only reaches computers on the network you're on. Keep a computer you need from away on, and have it start by itself
