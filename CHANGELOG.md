@@ -3,6 +3,12 @@
 What changed in each version of Knock, newest first. Downloads are on the
 [Releases page](https://github.com/MohsinGito/Knock/releases).
 
+## 1.5.1
+
+- Fixed: on macOS, the installed app saw Tailscale as off even when it was on, and wouldn't connect to computers on
+  Tailscale. (The Tailscale app's own program answers as the command line only when told to, or when run from a
+  terminal.)
+
 ## 1.5.0
 
 - **Dual boot.** Give each system of a computer its own card (same MAC address) and its boot entry (Edit → Dual
