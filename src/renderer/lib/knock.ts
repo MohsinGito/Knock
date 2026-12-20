@@ -109,6 +109,7 @@ export function lookOf(d: DeviceView, s: DeviceState | undefined): Look {
   if (s?.session) return { key: 'online', label: 'Connected · remote desktop open' };
   if (!d.host) return { key: 'unknown', label: 'No address set' };
   if (s?.blocked) return { key: 'unknown', label: s.blocked };
+  if (s?.otherSystem && s.presence !== 'online') return { key: 'offline', label: `${s.otherSystem} is running` };
   if (s?.presence === 'online') return { key: 'online', label: 'Online' };
   if (s?.presence === 'offline') return { key: 'offline', label: 'Offline' };
   return { key: 'unknown', label: 'Checking…' };

@@ -16,6 +16,10 @@ What changed in each version of Knock, newest first. Downloads are on the
   and Connect, shutdown, restart and sending files turn Tailscale on first.
 - Edit → Address lists the computers on your Tailscale network to pick from.
 - When a computer on Tailscale doesn't come online, Knock says when Tailscale last saw it.
+- Shut down and restart Windows computers too, over Microsoft's OpenSSH Server (Edit → Shutdown & restart → Windows).
+- Dual boot: give each system of a computer its own card (same MAC address) and its boot entry (Edit → Dual boot).
+  Connect on the system that isn't running restarts the computer into it, and the card says which system is running.
+- The Linux sudoers command is checked with `visudo` before it's installed.
 
 ## 1.4.0
 

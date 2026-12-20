@@ -16,19 +16,28 @@ export type Device = {
   createdAt: number;
   /** The folder on the device that files were last sent to ("~/Desktop" until then). */
   sendDir?: string;
+  /** What it runs, for shutdown/restart and setup. Unset means Linux (every device was, before Windows support). */
+  system?: OsKind;
+  /**
+   * The UEFI boot entry that starts this system ("0000"), for a computer with more than one system. Cards with the
+   * same MAC address and a boot entry are one computer: Connect on one restarts the computer into it.
+   */
+  bootEntry?: string;
 };
+
+export type OsKind = 'linux' | 'windows';
 
 /** What the UI receives: the device plus facts about its secrets (never the secrets). */
 export type DeviceView = Device & { hasRdpPassword: boolean; hasHostKey: boolean };
 
-export type DeviceInput = Partial<Pick<Device, 'name' | 'mac' | 'host' | 'rdpUser' | 'sshUser' | 'fullscreen'>> & {
+export type DeviceInput = Partial<Pick<Device, 'name' | 'mac' | 'host' | 'rdpUser' | 'sshUser' | 'fullscreen' | 'system' | 'bootEntry'>> & {
   /** A new RDP password. Undefined keeps the saved one; '' removes it. */
   rdpPassword?: string;
 };
 
 export type Presence = 'online' | 'offline' | 'unknown';
 
-export type ConnectPhase = 'checking' | 'waking' | 'booting' | 'opening' | 'connected' | 'error';
+export type ConnectPhase = 'checking' | 'waking' | 'switching' | 'booting' | 'opening' | 'connected' | 'error';
 export type ActivityKind = 'connect' | 'wake' | 'shutdown' | 'restart';
 
 /** Something in progress (or just finished) on a device. `busy` while it runs; errors linger briefly. */
@@ -49,6 +58,8 @@ export type DeviceState = {
   onlineSince: number | null;
   /** Why Knock can't check it right now (e.g. "Tailscale is off on this computer"); null when nothing's in the way. */
   blocked: string | null;
+  /** For a computer with more than one system: the card of the system running instead of this one, by name. */
+  otherSystem: string | null;
 };
 
 /** An open remote desktop window: since when, and whether it opened full screen. */
@@ -133,6 +144,16 @@ export type Measure = { files: number; folders: number; bytes: number; items: { 
 
 export type WakeResult = { targets: string[]; packets: number };
 
+/** The computer's UEFI boot entries, read from its Linux system (`efibootmgr`). */
+export type BootEntries = {
+  /** The card they were read through. */
+  from: string;
+  /** The entry the computer started from this time, and the order it tries them in (first = the default). */
+  current: string | null;
+  order: string[];
+  entries: { id: string; name: string }[];
+};
+
 /** A computer on this computer's Tailscale network. */
 export type TailscalePeer = {
   /** Its MagicDNS name ("studio"), or its host name when it has none. */
@@ -170,6 +191,8 @@ export type KnockApi = {
   /** Reopens the device's remote desktop full screen or in a window. */
   reopenSession(id: string, fullscreen: boolean): Promise<void>;
   power(id: string, action: 'shutdown' | 'restart'): Promise<void>;
+  /** Reads the computer's boot entries through whichever of its Linux cards is running. */
+  bootEntries(id: string): Promise<BootEntries>;
   refresh(): Promise<void>;
   states(): Promise<StateMap>;
   discover(): Promise<Discovered[]>;

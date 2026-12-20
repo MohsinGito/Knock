@@ -30,6 +30,7 @@ const api: KnockApi = {
   showSession: (id) => call('showSession', id),
   reopenSession: (id, fullscreen) => call('reopenSession', id, fullscreen),
   power: (id, action) => call('power', id, action),
+  bootEntries: (id) => call('bootEntries', id),
   refresh: () => call('refresh'),
   states: () => call('states'),
   discover: () => call('discover'),

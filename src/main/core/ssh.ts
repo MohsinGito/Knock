@@ -2,13 +2,48 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import type { BootEntries, OsKind } from '@shared/types';
 import ssh2, { type ConnectConfig, type Client as SshClient } from 'ssh2';
 
 const { Client, utils } = ssh2; // CommonJS package
 
-/** The only commands Knock ever runs remotely. The setup guide's sudoers rule allows exactly these. */
-export const POWER_COMMANDS = { shutdown: 'sudo -n systemctl poweroff', restart: 'sudo -n systemctl reboot' } as const;
-export type PowerAction = keyof typeof POWER_COMMANDS;
+/**
+ * The only commands Knock ever runs remotely (besides reading boot entries and file transfer). On Linux the setup
+ * guide's sudoers rule allows exactly these; on Windows `shutdown` needs no elevation.
+ */
+export const POWER_COMMANDS = {
+  linux: { shutdown: 'sudo -n systemctl poweroff', restart: 'sudo -n systemctl reboot' },
+  windows: { shutdown: 'shutdown /s /t 0', restart: 'shutdown /r /t 0' },
+} as const;
+export type PowerAction = keyof (typeof POWER_COMMANDS)['linux'];
+
+export const powerCommand = (system: OsKind | undefined, action: PowerAction) => POWER_COMMANDS[system ?? 'linux'][action];
+
+/**
+ * Restarts a computer into another of its systems, from the one running now. Linux sets UEFI BootNext (once, then the
+ * firmware's own order again) and reboots. Windows only restarts: that starts the firmware's first boot choice, so it
+ * reaches the target only when that's the first choice (Microsoft documents no BootNext for firmware entries).
+ */
+export function switchCommand(from: OsKind | undefined, entry: string): string {
+  if ((from ?? 'linux') === 'windows') return POWER_COMMANDS.windows.restart;
+  return `sudo -n efibootmgr --bootnext ${entry} >/dev/null && ${POWER_COMMANDS.linux.restart}`;
+}
+
+/** The output of `efibootmgr`: which entry started, the boot order, and each entry's number and name. */
+export function parseEfiboot(text: string): Omit<BootEntries, 'from'> {
+  const field = (name: string) => new RegExp(`^${name}:\\s*(\\S+)`, 'm').exec(text)?.[1] ?? null;
+  const entries: BootEntries['entries'] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const m = /^Boot([0-9A-Fa-f]{4})\*?\s+(.+)$/.exec(line);
+    // The name ends where the device path begins (a tab, or several spaces in older versions).
+    if (m) entries.push({ id: m[1].toUpperCase(), name: m[2].split(/\t| {2,}/)[0].trim() });
+  }
+  const order = (field('BootOrder') ?? '')
+    .split(',')
+    .filter(Boolean)
+    .map((e) => e.toUpperCase());
+  return { current: field('BootCurrent')?.toUpperCase() ?? null, order, entries };
+}
 
 export const fingerprint = (key: Buffer) => `SHA256:${createHash('sha256').update(key).digest('base64').replace(/=+$/, '')}`;
 
@@ -55,7 +90,7 @@ export type Target = {
   onNewHostKey: (fp: string) => void;
 };
 
-type Options = Target & { action: PowerAction };
+type Options = Target & { command: string };
 
 const mismatchText = (fp: string) => `The device's SSH identity changed (now ${fp}). If you reinstalled it, use "Forget SSH identity" in Edit.`;
 
@@ -102,8 +137,30 @@ export function sshConnect(t: Target): Promise<SshClient> {
   });
 }
 
-/** Runs the power command. Resolves when it ran (a dropped connection while powering off counts as success). */
-export function power({ host, user, keyPath, action, knownFingerprint, onNewHostKey }: Options): Promise<void> {
+/** Runs a command and returns what it printed; fails with what it printed to stderr when it exits non-zero. */
+export async function read(t: Target, command: string): Promise<string> {
+  const conn = await sshConnect(t);
+  try {
+    return await new Promise<string>((ok, bad) => {
+      conn.exec(command, (err, stream) => {
+        if (err) return bad(new Error(explain(err.message)));
+        let out = '';
+        let errOut = '';
+        stream.on('data', (d: Buffer) => (out += d.toString()));
+        stream.stderr.on('data', (d: Buffer) => (errOut += d.toString()));
+        stream.on('close', (code: number | null) => (code ? bad(new Error(explain(errOut || out || `The command exited with ${code}.`))) : ok(out)));
+      });
+    });
+  } finally {
+    conn.end();
+  }
+}
+
+/**
+ * Runs a command that powers the computer off or restarts it. Resolves when it ran (a dropped connection while
+ * powering off counts as success).
+ */
+export function power({ host, user, keyPath, command, knownFingerprint, onNewHostKey }: Options): Promise<void> {
   if (!existsSync(keyPath)) return Promise.reject(new Error(`No SSH key at ${keyPath}. Create one in Settings.`));
   return new Promise((ok, bad) => {
     const conn = new Client();
@@ -119,7 +176,7 @@ export function power({ host, user, keyPath, action, knownFingerprint, onNewHost
     };
     conn
       .on('ready', () => {
-        conn.exec(POWER_COMMANDS[action], (err, stream) => {
+        conn.exec(command, (err, stream) => {
           if (err) return finish(new Error(explain(err.message)));
           started = true;
           stream.stderr.on('data', (d: Buffer) => (stderr += d.toString()));

@@ -32,6 +32,7 @@ const state = (over: Partial<DeviceState> = {}): DeviceState => ({
   latency: null,
   onlineSince: null,
   blocked: null,
+  otherSystem: null,
   ...over,
 });
 
