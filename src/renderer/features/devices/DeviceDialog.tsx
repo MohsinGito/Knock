@@ -91,6 +91,7 @@ export function DeviceDialog() {
                       <Input value={form.host} onChange={set('host')} placeholder="192.168.1.20" className="font-mono" />
                     </Field>
                   </div>
+                  <TailscalePicks host={form.host} onPick={(host) => setForm((f) => ({ ...f, host }))} />
                   <p className="text-[12px] text-faint">
                     Give the computer a fixed address (a DHCP reservation in your router) so Knock always finds it. Wake-on-LAN must be enabled in its BIOS/UEFI
                     and network settings.
@@ -168,3 +169,28 @@ function HostKey({ device }: { device: DeviceView }) {
 }
 
 const pick = (d: DeviceView) => ({ name: d.name, mac: d.mac, host: d.host, rdpUser: d.rdpUser, sshUser: d.sshUser, fullscreen: d.fullscreen });
+
+/** The computers on this computer's Tailscale network, to fill in as the address (it works at home and away). */
+function TailscalePicks({ host, onPick }: { host: string; onPick(host: string): void }) {
+  const peers = useKnock((s) => s.tailscale.peers);
+  if (!peers.length) return null;
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className="text-[12px] text-muted">On your Tailscale network (reachable at home and away):</span>
+      <div className="flex flex-wrap gap-1.5">
+        {peers.map((p) => (
+          <button
+            key={p.ip}
+            type="button"
+            onClick={() => onPick(p.ip)}
+            className={`rounded-md border px-2 py-1 font-mono text-[11.5px] hover:bg-surface-2 ${host === p.ip ? 'border-brand-b text-fg' : 'border-line-2 text-muted'}`}
+            title={`${p.dnsName || p.name} · ${p.os}${p.online ? ' · online' : ' · offline'}`}
+          >
+            <span className={`mr-1.5 inline-block size-1.5 rounded-full align-middle ${p.online ? 'bg-ok' : 'bg-line-2'}`} />
+            {p.name} · {p.ip}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}

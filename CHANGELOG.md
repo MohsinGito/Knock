@@ -10,6 +10,12 @@ What changed in each version of Knock, newest first. Downloads are on the
 - When a computer doesn't come online, Knock now says that waking only works on its own network, so away from home
   it has to be on already.
 - The "remote desktop isn't answering" hint names GNOME's Remote Login instead of only Ubuntu.
+- Tailscale in the status bar: on (with how many of your Tailscale computers are online), off (click to turn it on),
+  or not installed when a device needs it.
+- A computer reached through Tailscale says *Tailscale is off on this computer* when that's why Knock can't see it,
+  and Connect, shutdown, restart and sending files turn Tailscale on first.
+- Edit → Address lists the computers on your Tailscale network to pick from.
+- When a computer on Tailscale doesn't come online, Knock says when Tailscale last saw it.
 
 ## 1.4.0
 

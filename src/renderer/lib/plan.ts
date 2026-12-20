@@ -162,7 +162,7 @@ export function planFor(d: DeviceView, s: DeviceState | undefined, local: Local 
   }
 
   const woken = d.lastWake ? ` · woken ${duration(now - d.lastWake)} ago` : '';
-  const status = !d.host ? 'No address · status unknown' : s?.presence === 'offline' ? `Asleep${woken}` : 'Checking…';
+  const status = !d.host ? 'No address · status unknown' : s?.blocked ? s.blocked : s?.presence === 'offline' ? `Asleep${woken}` : 'Checking…';
   const took = d.lastBootMs ? `, usually about ${duration(d.lastBootMs)}` : '';
   return {
     ...base,
@@ -170,7 +170,9 @@ export function planFor(d: DeviceView, s: DeviceState | undefined, local: Local 
     tone: error ? 'error' : d.host && s?.presence !== 'offline' ? 'unknown' : d.host ? 'offline' : 'unknown',
     status,
     primary: rdpReady
-      ? { id: 'connect', label: 'Wake & connect', hint: `Wakes it, waits for it to start${took}, then opens remote desktop` }
+      ? s?.blocked
+        ? { id: 'connect', label: 'Connect', hint: 'Turns on Tailscale, then opens remote desktop' }
+        : { id: 'connect', label: 'Wake & connect', hint: `Wakes it, waits for it to start${took}, then opens remote desktop` }
       : { id: 'wake', label: 'Wake', hint: d.host ? `Sends the wake signal${took}` : 'Sends the wake signal. Add its address to see when it’s up.' },
     secondary: rdpReady ? [{ id: 'wake', label: 'Wake only' }] : d.host ? [] : [setupAddress],
   };
