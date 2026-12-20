@@ -3,23 +3,24 @@
 What changed in each version of Knock, newest first. Downloads are on the
 [Releases page](https://github.com/MohsinGito/Knock/releases).
 
-## Unreleased
+## 1.5.0
 
-- Use Knock away from home: the README's new **Away from home** section shows how to reach your computers over
-  Tailscale (or WireGuard) without opening RDP or SSH to the internet.
-- When a computer doesn't come online, Knock now says that waking only works on its own network, so away from home
-  it has to be on already.
-- The "remote desktop isn't answering" hint names GNOME's Remote Login instead of only Ubuntu.
+- **Dual boot.** Give each system of a computer its own card (same MAC address) and its boot entry (Edit → Dual
+  boot, which reads the entries for you). Connect on the system that isn't running restarts the computer into it,
+  and the card says which system is running.
+- **Windows shutdown and restart**, over Microsoft's OpenSSH Server (Edit → Shutdown & restart → Windows).
+- **Away from home over Tailscale.** The README's new *Away from home* section shows how to reach your computers
+  over Tailscale (or WireGuard) without opening RDP or SSH to the internet.
 - Tailscale in the status bar: on (with how many of your Tailscale computers are online), off (click to turn it on),
   or not installed when a device needs it.
 - A computer reached through Tailscale says *Tailscale is off on this computer* when that's why Knock can't see it,
   and Connect, shutdown, restart and sending files turn Tailscale on first.
 - Edit → Address lists the computers on your Tailscale network to pick from.
-- When a computer on Tailscale doesn't come online, Knock says when Tailscale last saw it.
-- Shut down and restart Windows computers too, over Microsoft's OpenSSH Server (Edit → Shutdown & restart → Windows).
-- Dual boot: give each system of a computer its own card (same MAC address) and its boot entry (Edit → Dual boot).
-  Connect on the system that isn't running restarts the computer into it, and the card says which system is running.
+- When a computer doesn't come online, Knock says that waking only works on its own network, and for a computer on
+  Tailscale, when Tailscale last saw it.
+- Shutting down, restarting or switching a computer closes its remote desktop window instead of leaving it frozen.
 - The Linux sudoers command is checked with `visudo` before it's installed.
+- The "remote desktop isn't answering" hint names GNOME's Remote Login instead of only Ubuntu.
 
 ## 1.4.0
 
