@@ -39,6 +39,8 @@ export function duration(ms: number) {
 
 const STEPS: Record<string, { steps: string[]; index: (phase: string) => number }> = {
   connect: { steps: ['Checking', 'Waking', 'Starting up', 'Opening'], index: (p) => ({ checking: 0, waking: 1, booting: 2, opening: 3 })[p] ?? 0 },
+  // Connect on a system that isn't running: the computer restarts into it instead of waking.
+  switch: { steps: ['Checking', 'Restarting', 'Starting up', 'Opening'], index: (p) => ({ checking: 0, switching: 1, opening: 3 })[p] ?? 2 },
   wake: { steps: ['Wake sent', 'Starting up', 'Awake'], index: () => 1 },
   shutdown: { steps: ['Sent', 'Shutting down', 'Off'], index: () => 1 },
   restart: { steps: ['Sent', 'Restarting', 'Back up'], index: () => 1 },
@@ -116,7 +118,7 @@ export function planFor(d: DeviceView, s: DeviceState | undefined, local: Local 
   const base = { checklist, progress: null, error: null } as const;
 
   if (busy && a) {
-    const flow = STEPS[a.kind];
+    const flow = STEPS[a.kind === 'connect' && a.phase === 'switching' ? 'switch' : a.kind];
     return {
       ...base,
       tone: 'busy',
@@ -162,7 +164,15 @@ export function planFor(d: DeviceView, s: DeviceState | undefined, local: Local 
   }
 
   const woken = d.lastWake ? ` · woken ${duration(now - d.lastWake)} ago` : '';
-  const status = !d.host ? 'No address · status unknown' : s?.presence === 'offline' ? `Asleep${woken}` : 'Checking…';
+  const status = !d.host
+    ? 'No address · status unknown'
+    : s?.blocked
+      ? s.blocked
+      : s?.otherSystem
+        ? `Not running · ${s.otherSystem} is running`
+        : s?.presence === 'offline'
+          ? `Asleep${woken}`
+          : 'Checking…';
   const took = d.lastBootMs ? `, usually about ${duration(d.lastBootMs)}` : '';
   return {
     ...base,
@@ -170,9 +180,13 @@ export function planFor(d: DeviceView, s: DeviceState | undefined, local: Local 
     tone: error ? 'error' : d.host && s?.presence !== 'offline' ? 'unknown' : d.host ? 'offline' : 'unknown',
     status,
     primary: rdpReady
-      ? { id: 'connect', label: 'Wake & connect', hint: `Wakes it, waits for it to start${took}, then opens remote desktop` }
+      ? s?.blocked
+        ? { id: 'connect', label: 'Connect', hint: 'Turns on Tailscale, then opens remote desktop' }
+        : s?.otherSystem
+          ? { id: 'connect', label: 'Switch & connect', hint: `Restarts the computer from ${s.otherSystem} into ${d.name}, then opens remote desktop` }
+          : { id: 'connect', label: 'Wake & connect', hint: `Wakes it, waits for it to start${took}, then opens remote desktop` }
       : { id: 'wake', label: 'Wake', hint: d.host ? `Sends the wake signal${took}` : 'Sends the wake signal. Add its address to see when it’s up.' },
-    secondary: rdpReady ? [{ id: 'wake', label: 'Wake only' }] : d.host ? [] : [setupAddress],
+    secondary: s?.otherSystem ? [] : rdpReady ? [{ id: 'wake', label: 'Wake only' }] : d.host ? [] : [setupAddress],
   };
 }
 

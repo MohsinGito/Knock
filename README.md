@@ -115,9 +115,11 @@ Each computer needs a one-time setup. Knock only needs what you'll use.
 
 In Knock, open the device's **Edit → Remote desktop** tab and enter that username and password.
 
-### 3. Shutdown and restart (Linux, optional)
+### 3. Shutdown and restart (optional)
 
-Open **Edit → Shutdown & restart**. Knock shows three commands with copy buttons to run on the Linux computer:
+Open **Edit → Shutdown & restart** and choose what the computer runs.
+
+**Linux.** Knock shows three commands with copy buttons to run on the Linux computer:
 
 1. Install and start SSH.
 2. Authorize Knock's SSH key. Knock creates its own ed25519 key; no password is involved.
@@ -126,7 +128,51 @@ Open **Edit → Shutdown & restart**. Knock shows three commands with copy butto
 Then enter the SSH username (`whoami` on that computer). The first connection pins the computer's SSH identity, and
 Knock refuses to connect if that identity changes.
 
-Steps 1 and 2 are also all that **sending files** needs; the sudoers rule is only for shutdown and restart.
+Steps 1 and 2 are also all that **sending files** needs; the sudoers rule is only for shutdown and restart. The rule
+is checked with `visudo` before it's installed.
+
+**Windows.** Two PowerShell commands (Run as administrator): install and start Microsoft's OpenSSH Server, and add
+Knock's key to the administrators' key file. The SSH username is the Windows account name. Knock runs only
+`shutdown /s /t 0` and `shutdown /r /t 0`.
+
+### 4. Dual boot (optional)
+
+For a computer that starts more than one system, such as Linux and Windows:
+
+1. Give each system its own card, with the **same MAC address** and that system's own address.
+2. Set up **Shutdown & restart** on each (Linux and Windows as above).
+3. In each card's **Edit → Dual boot**, click **Read from the computer** (while it runs Linux) and pick the boot
+   entry that starts that system.
+4. On the Linux card, run the Shutdown & restart step 3 command again: it now also allows starting the other
+   systems' entries next.
+
+Then **Connect** on a system that isn't running restarts the computer into it: Linux sets UEFI *BootNext* (one boot
+only) with `efibootmgr --bootnext` and reboots; Windows restarts, which starts the computer's first boot choice. So
+**put Linux first in the BIOS/UEFI boot order**: then Knock can switch both ways. When the computer is off, Connect
+wakes it, and if the other system starts, switches once. Knock never loops: if a restart comes back as the same
+system, it stops and says why.
+
+### 5. Away from home (optional)
+
+Knock talks to a computer at the address you give it, so it works from anywhere that address can be reached. Don't
+open RDP or SSH to the internet. Put both computers on a private network instead, such as
+[Tailscale](https://tailscale.com) (or self-hosted [Headscale](https://headscale.net), or plain WireGuard):
+
+1. Install Tailscale on this computer and on the one you connect to, and sign in to the same account on both.
+2. In the Tailscale admin console, turn off **key expiry** for the computer you connect to, so it stays reachable.
+3. In Knock, set that computer's address to its Tailscale address (`100.x.y.z`, or its MagicDNS name). The address
+   field lists the computers on your Tailscale network to pick from. At home, Tailscale connects the two directly
+   over your network, so nothing gets slower.
+
+Knock reads Tailscale's state from the Tailscale app on this computer (it doesn't bundle Tailscale). The status bar
+shows whether it's on; a computer with a Tailscale address says *Tailscale is off on this computer* instead of
+*Offline* when that's the reason; and Connect, shutdown, restart and sending files turn Tailscale on first if it's off.
+Knock never signs in for you: if Tailscale needs a login, it says so. On Linux, starting Tailscale needs `sudo` unless
+you've made yourself its operator (`sudo tailscale set --operator=$USER`).
+
+Connect, shutdown, restart, status and sending files then work at home and away. **Wake doesn't:** the wake signal
+only reaches computers on the network you're on. Keep a computer you need from away on, and have it start by itself
+after a power cut (BIOS: *Restore on AC power loss → Power On*).
 
 ## How it works
 
@@ -188,7 +234,7 @@ with context isolation and a strict Content-Security-Policy; it can only call th
 | Symptom | Fix |
 | --- | --- |
 | Wake does nothing | Check that Wake-on-LAN is on in BIOS **and** the OS, the cable is plugged in, and the MAC address is that of the wired card. Some machines only wake from sleep, not from a full shutdown. |
-| *Didn't come online within 3 minutes* | The computer woke but remote desktop isn't running, or its address changed. Set a DHCP reservation, or raise the wait time in Settings. |
+| *Didn't come online within 3 minutes* | The computer woke but remote desktop isn't running, or its address changed. Set a DHCP reservation, or raise the wait time in Settings. Away from home, wake can't reach it: see [Away from home](#5-away-from-home-optional). |
 | *Remote desktop rejected the username or password* | Re-enter them in **Edit → Remote desktop**. On GNOME these are the Remote Login credentials, not your account password. |
 | *sudo asked for a password* | Run step 3 of the shutdown setup again. |
 | *The device's SSH identity changed* | Expected after a reinstall: **Edit → Shutdown & restart → Forget**. Otherwise, check what's at that address. |
@@ -236,9 +282,9 @@ certificate exported as `.p12`, base64-encoded), `MAC_CERT_PASSWORD`, `APPLE_ID`
 
 ## Roadmap
 
-- **Away from home:** a small always-on relay (Raspberry Pi, NAS) reachable over Tailscale/WireGuard, so Knock can
-  wake computers when you're not on the same network.
-- Windows shutdown/restart over SSH (OpenSSH Server ships with Windows).
+- **Wake from away:** connecting from away already works over Tailscale/WireGuard (see
+  [Away from home](#5-away-from-home-optional)). Next: power control that doesn't depend on Wake-on-LAN, through a
+  KVM-over-IP box with ATX power control (PiKVM and similar) or a small always-on relay at home.
 - Getting files back from a computer, with a browser for its folders.
 - An optional Knock helper on each computer for faster transfers on multi-gigabit networks, falling back to SFTP.
 - Scheduled wake and shutdown.

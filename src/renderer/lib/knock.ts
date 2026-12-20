@@ -1,5 +1,5 @@
 // The app's state: devices and live status, pushed from the main process (no polling).
-import type { DeviceState, DeviceView, Environment, KnockApi, Scan, StateMap, Transfer } from '@shared/types';
+import type { DeviceState, DeviceView, Environment, KnockApi, Scan, StateMap, Tailscale, Transfer } from '@shared/types';
 import { create } from 'zustand';
 
 declare global {
@@ -38,6 +38,8 @@ type S = {
   transfers: Transfer[];
   /** The transfers panel above the status bar. */
   transfersOpen: boolean;
+  /** Tailscale on this computer. */
+  tailscale: Tailscale;
 };
 
 const VIEW_KEY = 'knock.view';
@@ -55,6 +57,7 @@ export const useKnock = create<S>(() => ({
   draft: null,
   transfers: [],
   transfersOpen: false,
+  tailscale: { installed: false, running: false, backend: null, self: null, peers: [] },
 }));
 
 /** Re-reads FreeRDP and the SSH key, which settings and the device dialog can change. */
@@ -80,14 +83,16 @@ export const openSend = (id: string, paths: string[] = []) => openDialog({ kind:
 export const isActive = (t: Transfer) => t.status === 'queued' || t.status === 'comparing' || t.status === 'sending';
 
 export async function boot() {
-  const [devices, states, scan, env, transfers] = await Promise.all([
+  const [devices, states, scan, env, transfers, tailscale] = await Promise.all([
     knock.listDevices(),
     knock.states(),
     knock.lastScan(),
     knock.environment(),
     knock.transfers(),
+    knock.tailscale(),
   ]);
-  useKnock.setState({ devices, states, scan, env, transfers, ready: true });
+  useKnock.setState({ devices, states, scan, env, transfers, tailscale, ready: true });
+  knock.onTailscale((tailscale) => useKnock.setState({ tailscale }));
   knock.onTransfers((transfers) => useKnock.setState({ transfers }));
   knock.onDevices((devices) => useKnock.setState({ devices }));
   knock.onState((states) => useKnock.setState({ states }));
@@ -103,6 +108,8 @@ export function lookOf(d: DeviceView, s: DeviceState | undefined): Look {
   if (a && a.phase === 'error') return { key: 'error', label: a.message };
   if (s?.session) return { key: 'online', label: 'Connected · remote desktop open' };
   if (!d.host) return { key: 'unknown', label: 'No address set' };
+  if (s?.blocked) return { key: 'unknown', label: s.blocked };
+  if (s?.otherSystem && s.presence !== 'online') return { key: 'offline', label: `${s.otherSystem} is running` };
   if (s?.presence === 'online') return { key: 'online', label: 'Online' };
   if (s?.presence === 'offline') return { key: 'offline', label: 'Offline' };
   return { key: 'unknown', label: 'Checking…' };
