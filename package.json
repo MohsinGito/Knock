@@ -1,7 +1,7 @@
 {
   "name": "knock",
   "productName": "Knock",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "private": true,
   "description": "Wake, check, power and remote into the computers on your network. One click.",
   "author": "Mohsin Iqbal",

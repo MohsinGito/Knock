@@ -46,6 +46,8 @@ function fakeCli(o: { backend: string; upScript?: string }) {
   writeFileSync(
     bin,
     `#!/bin/sh
+# Like the macOS app's binary: without TAILSCALE_BE_CLI (and no terminal) it isn't the CLI.
+if [ "$TAILSCALE_BE_CLI" != 1 ]; then echo "The Tailscale GUI failed to start"; exit 0; fi
 if [ "$1" = status ]; then
   b=$(cat "${state}")
   printf '{"BackendState":"%s","Peer":{}}' "$b"

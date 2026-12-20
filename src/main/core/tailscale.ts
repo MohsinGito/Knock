@@ -67,9 +67,16 @@ export function parseStatus(json: string): Tailscale {
   return { installed: true, running: backend === 'Running', backend, self: raw.Self ? node(raw.Self) : null, peers };
 }
 
+/**
+ * On macOS the Tailscale app's own binary is the CLI, but only when it looks run from a terminal: started by an app
+ * (no TERM), it tries to open a second Tailscale window instead and prints nothing useful. TAILSCALE_BE_CLI=1 makes it
+ * the CLI either way; the other platforms' CLIs ignore it.
+ */
+const CLI_ENV = { ...process.env, TAILSCALE_BE_CLI: '1' };
+
 function run(file: string, args: string[], timeout: number): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((ok) => {
-    execFile(file, args, { timeout, windowsHide: true, maxBuffer: 8 << 20 }, (err, stdout, stderr) => {
+    execFile(file, args, { timeout, windowsHide: true, maxBuffer: 8 << 20, env: CLI_ENV }, (err, stdout, stderr) => {
       const code = err ? (typeof err.code === 'number' ? err.code : 1) : 0;
       ok({ code, stdout: String(stdout), stderr: String(stderr) });
     });
