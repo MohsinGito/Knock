@@ -3,6 +3,14 @@
 What changed in each version of Knock, newest first. Downloads are on the
 [Releases page](https://github.com/MohsinGito/Knock/releases).
 
+## Unreleased
+
+- Use Knock away from home: the README's new **Away from home** section shows how to reach your computers over
+  Tailscale (or WireGuard) without opening RDP or SSH to the internet.
+- When a computer doesn't come online, Knock now says that waking only works on its own network, so away from home
+  it has to be on already.
+- The "remote desktop isn't answering" hint names GNOME's Remote Login instead of only Ubuntu.
+
 ## 1.4.0
 
 - Sending is much faster. A folder of many small files now streams in one go instead of file by file: 3,931 files

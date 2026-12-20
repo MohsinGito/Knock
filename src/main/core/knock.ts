@@ -323,10 +323,13 @@ export class Knock extends EventEmitter {
         if (!upSince && (rdp === 'refused' || (await checkPort(d.host, SSH_PORT, 1500)) === 'open')) upSince = Date.now();
         if (upSince && Date.now() - upSince > (alreadyUp ? RDP_GRACE_AWAKE_MS : RDP_GRACE_BOOTED_MS)) {
           throw new Error(
-            `${d.name} is on, but remote desktop isn't answering on port ${RDP_PORT}. Turn on remote desktop on it (Ubuntu: Settings → System → Remote Desktop, or install xrdp).`,
+            `${d.name} is on, but remote desktop isn't answering on port ${RDP_PORT}. Turn on remote desktop on it (GNOME: Settings → System → Remote Desktop → Remote Login, or install xrdp).`,
           );
         }
-        if (Date.now() - start > bootTimeout * 1000) throw new Error(`It didn't come online within ${Math.round(bootTimeout / 60)} minutes.`);
+        if (Date.now() - start > bootTimeout * 1000)
+          throw new Error(
+            `It didn't come online within ${Math.round(bootTimeout / 60)} minutes. Wake only works on its own network: away from home, it has to be on already.`,
+          );
         if (!upSince && Date.now() - lastPacket > 30_000) {
           await wake(d.mac); // resend in case the first was missed
           lastPacket = Date.now();
